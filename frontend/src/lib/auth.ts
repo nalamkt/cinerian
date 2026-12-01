@@ -99,6 +99,8 @@ type UpdateProfileInput = {
 
 const PROFILE_SELECT =
   "id, username, display_name, avatar_url, banner_url, bio, gender, birth_date, favorite_titles, featured_collections, current_watching, visibility_settings";
+const PUBLIC_PROFILE_SELECT =
+  "id, username, display_name, avatar_url, banner_url, bio, featured_collections, visibility_settings";
 const LEGACY_PROFILE_SELECT = "id, username, display_name, avatar_url, bio";
 
 function defaultVisibilitySettings(): ProfileVisibilitySettings {
@@ -272,44 +274,12 @@ async function selectProfileById(userId: string): Promise<Profile | null> {
   return legacyResult.data ? normalizeLegacyProfileRow(legacyResult.data) : null;
 }
 
-async function selectProfileByUsername(username: string): Promise<Profile | null> {
-  if (!supabase) {
-    return null;
-  }
-
-  const advancedResult = await supabase
-    .from("profiles")
-    .select(PROFILE_SELECT)
-    .ilike("username", username)
-    .maybeSingle<ProfileRow>();
-
-  if (!advancedResult.error) {
-    return advancedResult.data ? normalizeProfileRow(advancedResult.data) : null;
-  }
-
-  if (!isMissingProfileColumnsError(advancedResult.error)) {
-    throw advancedResult.error;
-  }
-
-  const legacyResult = await supabase
-    .from("profiles")
-    .select(LEGACY_PROFILE_SELECT)
-    .ilike("username", username)
-    .maybeSingle<Pick<ProfileRow, "id" | "username" | "display_name" | "avatar_url" | "bio">>();
-
-  if (legacyResult.error) {
-    throw legacyResult.error;
-  }
-
-  return legacyResult.data ? normalizeLegacyProfileRow(legacyResult.data) : null;
-}
-
 async function listProfileRows(): Promise<Profile[]> {
   if (!supabase) {
     return [];
   }
 
-  const advancedResult = await supabase.from("profiles").select(PROFILE_SELECT).order("display_name", {
+  const advancedResult = await supabase.from("public_profiles").select(PUBLIC_PROFILE_SELECT).order("display_name", {
     ascending: true
   });
 
@@ -317,24 +287,7 @@ async function listProfileRows(): Promise<Profile[]> {
     return ((advancedResult.data as ProfileRow[] | null) ?? []).map(normalizeProfileRow);
   }
 
-  if (!isMissingProfileColumnsError(advancedResult.error)) {
-    throw advancedResult.error;
-  }
-
-  const legacyResult = await supabase
-    .from("profiles")
-    .select(LEGACY_PROFILE_SELECT)
-    .order("display_name", { ascending: true });
-
-  if (legacyResult.error) {
-    throw legacyResult.error;
-  }
-
-  return (
-    (legacyResult.data as Array<
-      Pick<ProfileRow, "id" | "username" | "display_name" | "avatar_url" | "bio">
-    > | null) ?? []
-  ).map(normalizeLegacyProfileRow);
+  throw advancedResult.error;
 }
 
 function buildFallbackUsername(email: string | undefined, userId: string) {
@@ -603,11 +556,21 @@ export async function saveCurrentWatchingEntries(userId: string, entries: Curren
 }
 
 export async function getProfileById(userId: string): Promise<Profile | null> {
-  return selectProfileById(userId);
+  if (!supabase) return null;
+  const { data, error } = await supabase.from("public_profiles").select(PUBLIC_PROFILE_SELECT).eq("id", userId).maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const currentUserId = (await supabase.auth.getSession()).data.session?.user.id;
+  return currentUserId === userId ? selectProfileById(userId) : normalizeProfileRow(data as ProfileRow);
 }
 
 export async function getProfileByUsername(username: string): Promise<Profile | null> {
-  return selectProfileByUsername(username);
+  if (!supabase) return null;
+  const { data, error } = await supabase.from("public_profiles").select(PUBLIC_PROFILE_SELECT).ilike("username", username).maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const currentUserId = (await supabase.auth.getSession()).data.session?.user.id;
+  return currentUserId && currentUserId === data.id ? selectProfileById(currentUserId) : normalizeProfileRow(data as ProfileRow);
 }
 
 export async function listProfiles(): Promise<Profile[]> {
@@ -633,7 +596,7 @@ export async function fetchWatchlistVisibleProfileSummaries(userIds: string[]): 
   }
 
   const { data, error } = await supabase
-    .from("profiles")
+    .from("public_profiles")
     .select("id, username, display_name, avatar_url, visibility_settings")
     .in("id", userIds);
 
@@ -660,7 +623,7 @@ export async function fetchProfileSummaries(userIds: string[]): Promise<ProfileS
   }
 
   const { data, error } = await supabase
-    .from("profiles")
+    .from("public_profiles")
     .select("id, username, display_name, avatar_url")
     .in("id", userIds);
 

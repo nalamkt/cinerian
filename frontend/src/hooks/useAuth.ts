@@ -20,7 +20,7 @@ async function establishProfileForUser(user: User): Promise<Profile> {
 
   if (wasCreated && inviteCode) {
     try {
-      const inviterId = await redeemInvite(inviteCode, user.id);
+      const inviterId = await redeemInvite(inviteCode);
       if (inviterId && inviterId !== user.id) {
         await followUser(user.id, inviterId);
       }

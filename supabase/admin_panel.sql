@@ -47,17 +47,24 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
-  select exists (
-    select 1
-    from public.admin_access
-    where user_id = coalesce(target_user_id, auth.uid())
-  );
+  select auth.uid() is not null and target_user_id = auth.uid()
+    and exists (select 1 from public.admin_access where user_id = auth.uid());
 $$;
 
 revoke all on function public.is_admin_user(uuid) from public;
 grant execute on function public.is_admin_user(uuid) to anon, authenticated;
+
+create or replace function public.can_manage_admin_access()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null and exists (
+    select 1 from public.admin_access
+    where user_id = auth.uid() and role = 'admin'
+  );
+$$;
+revoke all on function public.can_manage_admin_access() from public, anon, authenticated;
+grant execute on function public.can_manage_admin_access() to authenticated;
 
 insert into public.admin_feature_flags (feature_key, display_name, enabled)
 values
@@ -90,9 +97,16 @@ create policy "admin access visible to self and admins"
 
 drop policy if exists "admins manage admin access" on public.admin_access;
 create policy "admins manage admin access"
-  on public.admin_access for all
-  using (public.is_admin_user())
-  with check (public.is_admin_user());
+  on public.admin_access for insert to authenticated
+  with check (public.can_manage_admin_access());
+drop policy if exists "admins update admin access" on public.admin_access;
+create policy "admins update admin access"
+  on public.admin_access for update to authenticated
+  using (public.can_manage_admin_access()) with check (public.can_manage_admin_access());
+drop policy if exists "admins delete admin access" on public.admin_access;
+create policy "admins delete admin access"
+  on public.admin_access for delete to authenticated
+  using (public.can_manage_admin_access());
 
 drop policy if exists "feature flags are public read" on public.admin_feature_flags;
 create policy "feature flags are public read"
@@ -122,9 +136,10 @@ create policy "admins read logs"
   using (public.is_admin_user());
 
 drop policy if exists "authenticated users insert logs" on public.admin_logs;
-create policy "authenticated users insert logs"
-  on public.admin_logs for insert
-  with check (auth.uid() is not null);
+drop policy if exists "admins insert logs" on public.admin_logs;
+create policy "admins insert logs"
+  on public.admin_logs for insert to authenticated
+  with check (public.is_admin_user() and (created_by is null or created_by = (select auth.uid())));
 
 drop policy if exists "admins delete logs" on public.admin_logs;
 create policy "admins delete logs"

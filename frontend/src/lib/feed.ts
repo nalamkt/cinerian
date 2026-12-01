@@ -45,6 +45,16 @@ type FeedCommentRow = {
     | null;
 };
 
+async function attachPublicProfiles<T extends { user_id: string; profiles: FeedPostRow["profiles"] }>(rows: T[]): Promise<T[]> {
+  if (!supabase || rows.length === 0) return rows;
+  const ids = [...new Set(rows.map((row) => row.user_id))];
+  const { data, error } = await supabase.from("public_profiles")
+    .select("id, display_name, username, avatar_url").in("id", ids);
+  if (error) throw error;
+  const byId = new Map((data ?? []).map((profile) => [profile.id, profile]));
+  return rows.map((row) => ({ ...row, profiles: byId.get(row.user_id) ?? null }));
+}
+
 function formatRelativeLabel(dateString: string) {
   const created = new Date(dateString).getTime();
   const diffMs = Date.now() - created;
@@ -241,7 +251,7 @@ export async function fetchFeedPosts(): Promise<FeedEntry[]> {
 
   const { data, error } = await supabase
     .from("feed_posts")
-    .select("id, user_id, body, post_type, created_at, tmdb_id, media_type, profiles(display_name, username, avatar_url)")
+    .select("id, user_id, body, post_type, created_at, tmdb_id, media_type")
     .order("created_at", { ascending: false })
     .limit(60);
 
@@ -249,7 +259,7 @@ export async function fetchFeedPosts(): Promise<FeedEntry[]> {
     throw error;
   }
 
-  return keepLatestMediaEvents(((data ?? []) as FeedPostRow[]).map(mapFeedRow));
+  return keepLatestMediaEvents((await attachPublicProfiles((data ?? []) as FeedPostRow[])).map(mapFeedRow));
 }
 
 export async function fetchFeedPostById(postId: string): Promise<FeedEntry | null> {
@@ -259,7 +269,7 @@ export async function fetchFeedPostById(postId: string): Promise<FeedEntry | nul
 
   const { data, error } = await supabase
     .from("feed_posts")
-    .select("id, user_id, body, post_type, created_at, tmdb_id, media_type, profiles(display_name, username, avatar_url)")
+    .select("id, user_id, body, post_type, created_at, tmdb_id, media_type")
     .eq("id", postId)
     .maybeSingle();
 
@@ -267,7 +277,7 @@ export async function fetchFeedPostById(postId: string): Promise<FeedEntry | nul
     throw error;
   }
 
-  return data ? mapFeedRow(data as FeedPostRow) : null;
+  return data ? mapFeedRow((await attachPublicProfiles([data as FeedPostRow]))[0]) : null;
 }
 
 export async function fetchFeedPostsByUsers(userIds: string[]): Promise<FeedEntry[]> {
@@ -277,7 +287,7 @@ export async function fetchFeedPostsByUsers(userIds: string[]): Promise<FeedEntr
 
   const { data, error } = await supabase
     .from("feed_posts")
-    .select("id, user_id, body, post_type, created_at, tmdb_id, media_type, profiles(display_name, username, avatar_url)")
+    .select("id, user_id, body, post_type, created_at, tmdb_id, media_type")
     .in("user_id", userIds)
     .order("created_at", { ascending: false })
     .limit(60);
@@ -286,7 +296,7 @@ export async function fetchFeedPostsByUsers(userIds: string[]): Promise<FeedEntr
     throw error;
   }
 
-  return keepLatestMediaEvents(((data ?? []) as FeedPostRow[]).map(mapFeedRow));
+  return keepLatestMediaEvents((await attachPublicProfiles((data ?? []) as FeedPostRow[])).map(mapFeedRow));
 }
 
 export async function fetchUserTextPosts(userId: string): Promise<FeedEntry[]> {
@@ -296,7 +306,7 @@ export async function fetchUserTextPosts(userId: string): Promise<FeedEntry[]> {
 
   const { data, error } = await supabase
     .from("feed_posts")
-    .select("id, user_id, body, post_type, created_at, tmdb_id, media_type, profiles(display_name, username, avatar_url)")
+    .select("id, user_id, body, post_type, created_at, tmdb_id, media_type")
     .eq("user_id", userId)
     .is("tmdb_id", null)
     .order("created_at", { ascending: false });
@@ -305,7 +315,7 @@ export async function fetchUserTextPosts(userId: string): Promise<FeedEntry[]> {
     throw error;
   }
 
-  return keepLatestMediaEvents(((data ?? []) as FeedPostRow[]).map(mapFeedRow));
+  return keepLatestMediaEvents((await attachPublicProfiles((data ?? []) as FeedPostRow[])).map(mapFeedRow));
 }
 
 export async function removeFeedEvent(input: {
@@ -338,7 +348,7 @@ export async function fetchUserMediaPosts(userId: string): Promise<FeedEntry[]> 
 
   const { data, error } = await supabase
     .from("feed_posts")
-    .select("id, user_id, body, post_type, created_at, tmdb_id, media_type, profiles(display_name, username, avatar_url)")
+    .select("id, user_id, body, post_type, created_at, tmdb_id, media_type")
     .eq("user_id", userId)
     .not("tmdb_id", "is", null)
     .order("created_at", { ascending: false });
@@ -347,7 +357,7 @@ export async function fetchUserMediaPosts(userId: string): Promise<FeedEntry[]> 
     throw error;
   }
 
-  return ((data ?? []) as FeedPostRow[]).map(mapFeedRow);
+  return (await attachPublicProfiles((data ?? []) as FeedPostRow[])).map(mapFeedRow);
 }
 
 export async function updateFeedPost(input: { postId: string; userId: string; body: string }) {
@@ -389,7 +399,7 @@ export async function fetchFeedComments(postIds: string[]): Promise<Record<strin
 
   const { data, error } = await supabase
     .from("feed_post_comments")
-    .select("id, post_id, user_id, body, created_at, profiles(display_name, username, avatar_url)")
+    .select("id, post_id, user_id, body, created_at")
     .in("post_id", postIds)
     .order("created_at", { ascending: true });
 
@@ -397,7 +407,7 @@ export async function fetchFeedComments(postIds: string[]): Promise<Record<strin
     throw error;
   }
 
-  return ((data ?? []) as FeedCommentRow[]).reduce<Record<string, FeedComment[]>>((accumulator, row) => {
+  return (await attachPublicProfiles((data ?? []) as FeedCommentRow[])).reduce<Record<string, FeedComment[]>>((accumulator, row) => {
     const mapped = mapFeedCommentRow(row);
     if (!accumulator[mapped.postId]) {
       accumulator[mapped.postId] = [];

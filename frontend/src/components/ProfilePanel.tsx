@@ -213,26 +213,26 @@ export function ProfilePanel({
           </div>
 
           <div className="profile-stats-inline">
-            <button
+            {(isOwnProfile || visibilitySettings?.showFollowers) ? <button
               type="button"
               className="profile-stats-inline__item profile-stats-inline__item--button"
               onClick={() => openPeoplePopup("followers")}
             >
               <strong>{stats.followers}</strong>
               <span>Seguidores</span>
-            </button>
-            <button
+            </button> : null}
+            {(isOwnProfile || visibilitySettings?.showFollowing) ? <button
               type="button"
               className="profile-stats-inline__item profile-stats-inline__item--button"
               onClick={() => openPeoplePopup("following")}
             >
               <strong>{stats.following}</strong>
               <span>Seguidos</span>
-            </button>
-            <span className="profile-stats-inline__item">
+            </button> : null}
+            {(isOwnProfile || visibilitySettings?.showWatched) ? <span className="profile-stats-inline__item">
               <strong>{stats.watched}</strong>
               <span>Vistas</span>
-            </span>
+            </span> : null}
           </div>
 
           <p className="profile-bio">

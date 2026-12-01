@@ -112,6 +112,8 @@ create table if not exists public.recommendation_message_replies (
   id uuid primary key default gen_random_uuid(),
   message_id uuid not null references public.recommendation_messages(id) on delete cascade,
   sender_id uuid not null references public.profiles(id) on delete cascade,
+  recipient_id uuid references auth.users(id) on delete cascade,
+  read_at timestamptz,
   body text not null,
   created_at timestamptz not null default timezone('utc', now())
 );
@@ -186,17 +188,24 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
-  select exists (
-    select 1
-    from public.admin_access
-    where user_id = coalesce(target_user_id, auth.uid())
-  );
+  select auth.uid() is not null and target_user_id = auth.uid()
+    and exists (select 1 from public.admin_access where user_id = auth.uid());
 $$;
 
 revoke all on function public.is_admin_user(uuid) from public;
 grant execute on function public.is_admin_user(uuid) to anon, authenticated;
+
+create or replace function public.can_manage_admin_access()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null and exists (
+    select 1 from public.admin_access
+    where user_id = auth.uid() and role = 'admin'
+  );
+$$;
+revoke all on function public.can_manage_admin_access() from public, anon, authenticated;
+grant execute on function public.can_manage_admin_access() to authenticated;
 
 insert into public.admin_feature_flags (feature_key, display_name, enabled)
 values
@@ -231,9 +240,88 @@ revoke all on table public.admin_app_settings from anon, authenticated;
 grant select on table public.admin_app_settings to anon, authenticated;
 grant insert, update, delete on table public.admin_app_settings to authenticated;
 
-create policy "profiles are public read"
-  on public.profiles for select
-  using (true);
+-- Keep private profile columns in the owner-only base table. Public clients
+-- query an explicit projection instead of relying on row policies to hide columns.
+create or replace view public.public_profiles
+with (security_barrier = true, security_invoker = false) as
+select p.id, p.username, p.display_name, p.avatar_url, p.banner_url, p.bio,
+  case when coalesce(p.visibility_settings->>'showCollections' = 'true', false)
+    then p.featured_collections else '[]'::jsonb end as featured_collections,
+  jsonb_build_object(
+    'showFollowers', coalesce(p.visibility_settings->>'showFollowers' = 'true', false),
+    'showFollowing', coalesce(p.visibility_settings->>'showFollowing' = 'true', false),
+    'showCollections', coalesce(p.visibility_settings->>'showCollections' = 'true', false),
+    'showWatchlist', coalesce(p.visibility_settings->>'showWatchlist' = 'true', false),
+    'showWatched', coalesce(p.visibility_settings->>'showWatched' = 'true',
+      coalesce(p.visibility_settings->>'showWatchlist' = 'true', false))
+  ) as visibility_settings
+from public.profiles p;
+revoke all on public.public_profiles from public, anon, authenticated;
+grant select on public.public_profiles to anon, authenticated;
+revoke select on public.profiles from anon;
+
+create or replace function public.can_share_profile_section(owner_id uuid, section text)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select coalesce((select case section
+    when 'watchlist' then coalesce(p.visibility_settings->>'showWatchlist' = 'true', false)
+    when 'watched' then coalesce(p.visibility_settings->>'showWatched' = 'true',
+      coalesce(p.visibility_settings->>'showWatchlist' = 'true', false))
+    when 'followers' then coalesce(p.visibility_settings->>'showFollowers' = 'true', false)
+    when 'following' then coalesce(p.visibility_settings->>'showFollowing' = 'true', false)
+    else false end from public.profiles p where p.id = owner_id), false);
+$$;
+revoke all on function public.can_share_profile_section(uuid, text) from public;
+grant execute on function public.can_share_profile_section(uuid, text) to anon, authenticated;
+
+create or replace function public.create_invite()
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  caller_id uuid := auth.uid();
+  invite_code text;
+begin
+  if caller_id is null or not exists (select 1 from public.profiles where id = caller_id) then
+    raise exception 'Authentication required' using errcode = '28000';
+  end if;
+  invite_code := pg_catalog.replace(pg_catalog.gen_random_uuid()::text, '-', '');
+  insert into public.invites (code, inviter_id) values (invite_code, caller_id);
+  return invite_code;
+end;
+$$;
+revoke all on function public.create_invite() from public, anon, authenticated;
+grant execute on function public.create_invite() to authenticated;
+
+create or replace function public.redeem_invite(p_code text)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  caller_id uuid := auth.uid();
+  inviter_id uuid;
+begin
+  if caller_id is null then
+    raise exception 'Authentication required' using errcode = '28000';
+  end if;
+  if p_code is null or p_code !~ '^[0-9a-fA-F]{12}([0-9a-fA-F]{20})?$' then
+    return null;
+  end if;
+  perform 1 from public.profiles where id = caller_id for update;
+  if not found or exists (select 1 from public.invites where redeemed_by = caller_id) then
+    return null;
+  end if;
+  update public.invites invite
+    set redeemed_by = caller_id, redeemed_at = pg_catalog.now()
+  where invite.code = pg_catalog.lower(p_code)
+    and invite.redeemed_by is null
+    and invite.inviter_id <> caller_id
+    and exists (select 1 from auth.users member
+      where member.id = caller_id and member.created_at >= invite.created_at)
+  returning invite.inviter_id into inviter_id;
+  return inviter_id;
+end;
+$$;
+revoke all on function public.redeem_invite(text) from public, anon, authenticated;
+grant execute on function public.redeem_invite(text) to authenticated;
+
+create policy "profiles read own" on public.profiles for select to authenticated
+  using (id = (select auth.uid()));
 
 drop policy if exists "users manage own profile" on public.profiles;
 drop policy if exists "users update own profile" on public.profiles;
@@ -243,43 +331,38 @@ create policy "users manage own profile"
   using (auth.uid() = id)
   with check (auth.uid() = id);
 
-create policy "feed is public read"
-  on public.feed_posts for select
-  using (true);
+create policy "feed read authorized" on public.feed_posts for select to public
+  using (user_id = (select auth.uid()) or post_type = 'recommendation'
+    or (post_type = 'watchlist' and public.can_share_profile_section(user_id, 'watchlist'))
+    or (post_type = 'rating' and public.can_share_profile_section(user_id, 'watched')));
 
 create policy "users manage own feed posts"
   on public.feed_posts for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
-create policy "users read reactions"
-  on public.media_reactions for select
-  using (true);
+create policy "reactions read authorized" on public.media_reactions for select to public
+  using (user_id = (select auth.uid())
+    or (reaction = 'watchlist' and public.can_share_profile_section(user_id, 'watchlist'))
+    or (reaction in ('liked', 'superliked', 'disliked')
+      and public.can_share_profile_section(user_id, 'watched')));
 
 create policy "users manage own reactions"
   on public.media_reactions for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
-create policy "users read follows"
-  on public.user_follows for select
-  using (true);
+create policy "follows read authorized" on public.user_follows for select to public
+  using (follower_id = (select auth.uid()) or following_id = (select auth.uid())
+    or (public.can_share_profile_section(follower_id, 'following')
+      and public.can_share_profile_section(following_id, 'followers')));
 
 create policy "users manage own follows"
   on public.user_follows for all
   using (auth.uid() = follower_id)
   with check (auth.uid() = follower_id);
 
-create policy "invites are publicly readable by code"
-  on public.invites for select using (true);
-
-create policy "users create own invites"
-  on public.invites for insert with check (auth.uid() = inviter_id);
-
-create policy "invitee redeems unclaimed invite"
-  on public.invites for update
-  using (redeemed_by is null)
-  with check (auth.uid() = redeemed_by);
+-- Invites are a capability used only through authenticated RPCs.
 
 create policy "recommendation messages read by participants"
   on public.recommendation_messages for select
@@ -293,6 +376,11 @@ create policy "recommendation messages update by recipient"
   on public.recommendation_messages for update
   using (auth.uid() = recipient_id)
   with check (auth.uid() = recipient_id);
+
+create policy "recommendation messages update by sender"
+  on public.recommendation_messages for update
+  using (auth.uid() = sender_id)
+  with check (auth.uid() = sender_id);
 
 create policy "recommendation messages delete by participants"
   on public.recommendation_messages for delete
@@ -312,22 +400,37 @@ create policy "recommendation replies read by participants"
 create policy "recommendation replies insert by participants"
   on public.recommendation_message_replies for insert
   with check (
-    auth.uid() = sender_id
+    auth.uid() = sender_id and recipient_id is not null
     and exists (
       select 1
       from public.recommendation_messages message
       where message.id = recommendation_message_replies.message_id
         and (auth.uid() = message.sender_id or auth.uid() = message.recipient_id)
+        and recommendation_message_replies.recipient_id = case
+          when recommendation_message_replies.sender_id = message.sender_id
+          then message.recipient_id else message.sender_id end
     )
   );
 
-create policy "feed post comments are public read"
-  on public.feed_post_comments for select
-  using (true);
+create policy "recommendation replies update by sender"
+  on public.recommendation_message_replies for update
+  using (auth.uid() = sender_id) with check (auth.uid() = sender_id);
+
+create policy "recommendation replies update by recipient"
+  on public.recommendation_message_replies for update
+  using (auth.uid() = recipient_id) with check (auth.uid() = recipient_id);
+
+create policy "recommendation replies delete by sender"
+  on public.recommendation_message_replies for delete
+  using (auth.uid() = sender_id);
+
+create policy "feed comments read authorized" on public.feed_post_comments for select to public
+  using (exists (select 1 from public.feed_posts post where post.id = post_id));
 
 create policy "users insert feed post comments"
   on public.feed_post_comments for insert
-  with check (auth.uid() = user_id);
+  with check (auth.uid() = user_id
+    and exists (select 1 from public.feed_posts post where post.id = post_id));
 
 create policy "users delete own feed post comments"
   on public.feed_post_comments for delete
@@ -339,7 +442,15 @@ create policy "comment notifications read by participants"
 
 create policy "comment notifications insert by actor"
   on public.feed_post_comment_notifications for insert
-  with check (auth.uid() = actor_user_id);
+  with check (auth.uid() = actor_user_id
+    and exists (
+      select 1 from public.feed_post_comments comment
+      join public.feed_posts post on post.id = comment.post_id
+      where comment.id = feed_post_comment_notifications.comment_id
+        and comment.post_id = feed_post_comment_notifications.post_id
+        and comment.user_id = feed_post_comment_notifications.actor_user_id
+        and post.user_id = feed_post_comment_notifications.recipient_user_id
+    ));
 
 create policy "comment notifications update by recipient"
   on public.feed_post_comment_notifications for update
@@ -359,9 +470,14 @@ create policy "admin access visible to self and admins"
   using (auth.uid() = user_id or public.is_admin_user());
 
 create policy "admins manage admin access"
-  on public.admin_access for all
-  using (public.is_admin_user())
-  with check (public.is_admin_user());
+  on public.admin_access for insert to authenticated
+  with check (public.can_manage_admin_access());
+create policy "admins update admin access"
+  on public.admin_access for update to authenticated
+  using (public.can_manage_admin_access()) with check (public.can_manage_admin_access());
+create policy "admins delete admin access"
+  on public.admin_access for delete to authenticated
+  using (public.can_manage_admin_access());
 
 create policy "feature flags are public read"
   on public.admin_feature_flags for select
@@ -385,10 +501,111 @@ create policy "admins read logs"
   on public.admin_logs for select
   using (public.is_admin_user());
 
-create policy "authenticated users insert logs"
-  on public.admin_logs for insert
-  with check (auth.uid() is not null);
+create policy "admins insert logs"
+  on public.admin_logs for insert to authenticated
+  with check (public.is_admin_user() and (created_by is null or created_by = (select auth.uid())));
 
 create policy "admins delete logs"
   on public.admin_logs for delete
   using (public.is_admin_user());
+
+-- A new installation must not restore a ranking view that bypasses privacy.
+create or replace view public.top_cinerian_ranking
+with (security_invoker = true, security_barrier = true) as
+select r.tmdb_id, r.media_type,
+  sum(case r.reaction when 'superliked' then 2 when 'liked' then 1
+    when 'disliked' then -1 else 0 end)::numeric as score,
+  count(*) filter (where r.reaction in ('superliked','liked','disliked')) as votes
+from public.media_reactions r
+where r.reaction in ('superliked','liked','disliked')
+  and public.can_share_profile_section(r.user_id, 'watched')
+group by r.tmdb_id, r.media_type
+having count(*) filter (where r.reaction in ('superliked','liked','disliked')) >= 1
+order by score desc, votes desc
+limit 200;
+grant select on public.top_cinerian_ranking to anon, authenticated;
+
+-- Supabase defaults may grant TRUNCATE/REFERENCES/TRIGGER to API roles;
+-- RLS does not protect those operations.
+revoke truncate, references, trigger, maintain on all tables in schema public
+  from public, anon, authenticated;
+revoke insert, update, delete on all tables in schema public from public, anon;
+revoke all on public.profiles, public.media_reactions, public.user_follows,
+  public.feed_posts, public.feed_post_comments, public.recommendation_messages,
+  public.recommendation_message_replies, public.invites,
+  public.feed_post_comment_notifications from public, anon, authenticated;
+grant select, insert, update, delete on public.profiles to authenticated;
+grant select on public.media_reactions, public.user_follows,
+  public.feed_posts, public.feed_post_comments to anon;
+grant select, insert, update, delete on public.media_reactions,
+  public.user_follows, public.feed_posts to authenticated;
+grant select, insert, delete on public.feed_post_comments to authenticated;
+grant select, delete on public.recommendation_messages,
+  public.recommendation_message_replies to authenticated;
+grant insert (sender_id, recipient_id, tmdb_id, media_type, title, poster_url, year, note)
+  on public.recommendation_messages to authenticated;
+grant insert (message_id, sender_id, recipient_id, body)
+  on public.recommendation_message_replies to authenticated;
+grant select, insert on public.feed_post_comment_notifications to authenticated;
+grant update (read_at, deleted_at) on public.feed_post_comment_notifications to authenticated;
+revoke all on public.top_cinerian_ranking from public, anon, authenticated;
+grant select on public.top_cinerian_ranking to anon, authenticated;
+
+grant update (note, read_at) on public.recommendation_messages to authenticated;
+grant update (body, read_at) on public.recommendation_message_replies to authenticated;
+
+create or replace function public.enforce_recommendation_message_update()
+returns trigger language plpgsql security invoker set search_path = '' as $$
+begin
+  if current_user in ('postgres', 'service_role') then return new; end if;
+  if row(new.id, new.sender_id, new.recipient_id, new.tmdb_id, new.media_type,
+      new.title, new.poster_url, new.year, new.created_at)
+    is distinct from row(old.id, old.sender_id, old.recipient_id, old.tmdb_id, old.media_type,
+      old.title, old.poster_url, old.year, old.created_at) then
+    raise exception 'Conversation identity cannot change' using errcode = '42501';
+  end if;
+  if auth.uid() = old.sender_id then
+    if new.read_at is distinct from old.read_at then
+      raise exception 'Only the recipient can update read state' using errcode = '42501';
+    end if;
+  elsif auth.uid() = old.recipient_id then
+    if new.note is distinct from old.note then
+      raise exception 'Only the sender can edit the note' using errcode = '42501';
+    end if;
+  else
+    raise exception 'Not a conversation participant' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.enforce_recommendation_message_update() from public, anon, authenticated;
+drop trigger if exists enforce_recommendation_message_update on public.recommendation_messages;
+create trigger enforce_recommendation_message_update before update on public.recommendation_messages
+  for each row execute function public.enforce_recommendation_message_update();
+
+create or replace function public.enforce_recommendation_reply_update()
+returns trigger language plpgsql security invoker set search_path = '' as $$
+begin
+  if current_user in ('postgres', 'service_role') then return new; end if;
+  if row(new.id, new.message_id, new.sender_id, new.recipient_id, new.created_at)
+    is distinct from row(old.id, old.message_id, old.sender_id, old.recipient_id, old.created_at) then
+    raise exception 'Reply identity cannot change' using errcode = '42501';
+  end if;
+  if auth.uid() = old.sender_id then
+    if new.read_at is distinct from old.read_at then
+      raise exception 'Only the recipient can update read state' using errcode = '42501';
+    end if;
+  elsif auth.uid() = old.recipient_id then
+    if new.body is distinct from old.body then
+      raise exception 'Only the sender can edit the reply' using errcode = '42501';
+    end if;
+  else
+    raise exception 'Not a conversation participant' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.enforce_recommendation_reply_update() from public, anon, authenticated;
+drop trigger if exists enforce_recommendation_reply_update on public.recommendation_message_replies;
+create trigger enforce_recommendation_reply_update before update on public.recommendation_message_replies
+  for each row execute function public.enforce_recommendation_reply_update();

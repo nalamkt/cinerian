@@ -523,7 +523,7 @@ export default function App() {
             }
 
             try {
-              const result = await createAndShareInvite(sessionUserId);
+              const result = await createAndShareInvite();
               if (result === "cancelled") {
                 return;
               }

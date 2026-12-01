@@ -70,15 +70,5 @@ create policy "recommendation_message_replies_select_participants"
     )
   );
 
-drop policy if exists "recommendation_message_replies_insert_participants" on public.recommendation_message_replies;
-create policy "recommendation_message_replies_insert_participants"
-  on public.recommendation_message_replies for insert
-  with check (
-    auth.uid() = sender_id
-    and exists (
-      select 1
-      from public.recommendation_messages message
-      where message.id = recommendation_message_replies.message_id
-        and (auth.uid() = message.sender_id or auth.uid() = message.recipient_id)
-    )
-  );
+-- Reply insertion is enabled by inbox_reply_activity.sql after recipient_id
+-- exists; do not restore an older policy that accepted arbitrary recipients.
