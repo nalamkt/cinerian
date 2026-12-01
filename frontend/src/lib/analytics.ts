@@ -19,7 +19,12 @@ export type ProductEventName =
   | "feed_comment_created"
   | "recommendation_sent"
   | "profile_opened"
-  | "view_session_recorded";
+  | "view_session_recorded"
+  | "install_prompt_shown"
+  | "install_started"
+  | "install_dismissed"
+  | "install_confirmed"
+  | "installed_app_opened";
 
 const STORAGE_PREFIX = "cinerian:activity-session:v1:";
 const SAFE_PROPERTIES = new Set(["mediaType", "reaction", "postType", "durationMs", "durationSeconds", "reason", "view"]);
@@ -33,15 +38,16 @@ export function analyticsEnvironment(hostname: string): "development" | "preview
   return "preview";
 }
 
-export function analyticsPlatform(userAgent: string): "ios" | "android" | "desktop" {
-  if (/iPad|iPhone|iPod|Macintosh.*Mobile/i.test(userAgent)) return "ios";
+export function analyticsPlatform(userAgent: string, maxTouchPoints = 0): "ios" | "android" | "desktop" {
+  if (/iPad|iPhone|iPod|Macintosh.*Mobile/i.test(userAgent) ||
+    /Macintosh/i.test(userAgent) && maxTouchPoints > 1) return "ios";
   if (/Android/i.test(userAgent)) return "android";
   return "desktop";
 }
 
 export function minimalEventMetadata(input: Record<string, unknown> | undefined, hostname: string, userAgent: string) {
   const metadata: Record<string, string | number> = {
-    environment: analyticsEnvironment(hostname), platform: analyticsPlatform(userAgent)
+    environment: analyticsEnvironment(hostname), platform: analyticsPlatform(userAgent, navigator.maxTouchPoints)
   };
   for (const [key, value] of Object.entries(input ?? {})) {
     if (!SAFE_PROPERTIES.has(key)) continue;
@@ -72,7 +78,10 @@ async function insertEvent(input: EventInput, userId: string, sessionId: string)
     await supabase.from("product_events").insert({
       id: crypto.randomUUID(), user_id: userId, event_name: input.eventName,
       session_id: sessionId, feature_key: input.featureKey ?? null,
-      dedupe_key: input.dedupeKey ?? null,
+      dedupe_key: input.dedupeKey ?? (
+        input.eventName === "install_prompt_shown" || input.eventName === "install_confirmed" ||
+        input.eventName === "installed_app_opened" ? sessionId : null
+      ),
       metadata: minimalEventMetadata(input.metadata, window.location.hostname, navigator.userAgent)
     });
   } catch {

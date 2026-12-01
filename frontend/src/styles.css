@@ -6329,6 +6329,53 @@ textarea {
   overflow: hidden;
 }
 
+.install-guide {
+  position: fixed;
+  z-index: 90;
+  right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+  left: max(12px, env(safe-area-inset-left, 0px));
+  width: auto;
+  max-width: 430px;
+  max-height: calc(100dvh - 150px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  margin: 0 auto;
+  padding: 18px;
+  overflow-y: auto;
+  border: 1px solid var(--panel-edge-strong);
+  border-radius: 22px;
+  background: linear-gradient(135deg, #2a2118, var(--bg-soft) 62%);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+.install-guide__close {
+  position: absolute;
+  top: 8px;
+  right: 9px;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-strong);
+  font-size: 1.5rem;
+  cursor: pointer;
+}
+.install-guide__heading { display: flex; align-items: center; gap: 12px; padding-right: 30px; }
+.install-guide__heading img { flex: none; border-radius: 12px; }
+.install-guide__eyebrow { color: var(--accent); font-size: 0.72rem; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; }
+.install-guide h2 { margin: 2px 0 0; font-family: var(--font-display); font-size: clamp(1.2rem, 5vw, 1.55rem); line-height: 1.2; }
+.install-guide p { margin: 12px 0; color: var(--muted-strong); font-size: 0.88rem; line-height: 1.4; }
+.install-guide__steps { display: grid; gap: 9px; margin: 13px 0; padding: 0; list-style: none; }
+.install-guide__steps li { display: flex; align-items: center; gap: 8px; font-size: 0.89rem; line-height: 1.35; }
+.install-guide__steps li > span { display: grid; flex: none; place-items: center; width: 25px; height: 25px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 0.75rem; font-weight: 800; }
+.install-guide__steps svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.install-guide__actions { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.install-guide__actions button { min-height: 44px; padding: 9px 15px; border-radius: 999px; font: inherit; font-size: 0.88rem; font-weight: 800; cursor: pointer; }
+.install-guide__install { border: 1px solid var(--accent); background: var(--accent); color: var(--bg); }
+.install-guide__later { border: 1px solid var(--panel-edge-strong); background: transparent; color: var(--text); }
+.install-guide button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+@media (min-width: 901px) { .install-guide { bottom: max(20px, env(safe-area-inset-bottom, 0px)); } }
+
 .profile-discover > summary {
   display: flex;
   align-items: center;

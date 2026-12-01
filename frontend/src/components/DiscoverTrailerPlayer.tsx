@@ -157,6 +157,12 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
   const navigationTouchRef = useRef<{ x: number; y: number; startedAt: number } | null>(null);
   const suppressNavigationClickRef = useRef(0);
   playingRef.current = playbackState === "playing";
+  useEffect(() => {
+    if (!active || preload) return;
+    const id = diagnosticPlayerId.current;
+    window.dispatchEvent(new CustomEvent("cinerian:trailer-playback", { detail: { id, playing: playbackState === "playing" } }));
+    return () => { window.dispatchEvent(new CustomEvent("cinerian:trailer-playback", { detail: { id, playing: false } })); };
+  }, [active, preload, playbackState]);
   const availableUrl = useMemo(
     () => buildDiscoverTrailerUrl(trailerUrl, typeof window === "undefined" ? "https://cinerian.app" : window.location.origin),
     [trailerUrl, retryCount]

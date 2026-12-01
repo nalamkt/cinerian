@@ -226,3 +226,23 @@ test("en desktop el buscador abierto ocupa el header, entre Watchlist y las noti
     }
   } finally { browser.close(); }
 });
+
+test("la guía de instalación cabe sobre el dock móvil sin desbordar", { skip: !existsSync(chromePath) }, async () => {
+  const browser = await connectChrome();
+  try {
+    const markup = `<div class="app-shell app-shell--immersive"><header class="app-topbar"><nav class="dock"><div class="dock__items"><div class="dock__nav"><button class="dock__button">Descubrí</button><button class="dock__button">En común</button><button class="dock__button">Viendo</button><button class="dock__button">Watchlist</button><button class="dock__button">Perfil</button></div></div></nav></header></div><aside class="install-guide" role="dialog" aria-modal="false"><button class="install-guide__close">×</button><div class="install-guide__heading"><img width="50" height="50"><div><span class="install-guide__eyebrow">Cinerian en tu teléfono</span><h2>¡Llevá Cinerian con vos!</h2></div></div><p>Acceso directo · Se siente como una app · Avisos si los activás en Mi cuenta</p><ol class="install-guide__steps"><li><span>1</span>Tocá Compartir</li><li><span>2</span>Elegí Agregar a inicio</li><li><span>3</span>Tocá Agregar y abrí Cinerian desde su icono.</li></ol><div class="install-guide__actions"><button class="install-guide__later">Ahora no</button></div></aside>`;
+    for (const width of [320, 375, 390, 430, 1024]) {
+      await browser.send("Emulation.setDeviceMetricsOverride", { width, height: 800, screenWidth: width, screenHeight: 800, deviceScaleFactor: 1, mobile: width < 901 });
+      const { result } = await browser.send("Runtime.evaluate", {
+        expression: `(() => { document.querySelector('#root').innerHTML = ${JSON.stringify(markup)}; const guide = document.querySelector('.install-guide'); const dock = document.querySelector('.app-topbar .dock'); const r = guide.getBoundingClientRect(); return { display: getComputedStyle(guide).display, left: r.left, right: r.right, top: r.top, bottom: r.bottom, dockTop: dock.getBoundingClientRect().top, pageWidth: document.documentElement.scrollWidth, closeWidth: document.querySelector('.install-guide__close').getBoundingClientRect().width }; })()`,
+        returnByValue: true
+      });
+      const m = result.value;
+      assert.notEqual(m.display, "none", `${width}px: un iPad ancho no debe perder la guía`);
+      assert.ok(m.left >= 0 && m.right <= width, `${width}px: guía fuera del viewport ${JSON.stringify(m)}`);
+      assert.ok(m.top >= 0 && (width >= 901 || m.bottom <= m.dockTop), `${width}px: guía pisa el dock ${JSON.stringify(m)}`);
+      assert.ok(m.pageWidth <= width, `${width}px: hay scroll horizontal`);
+      assert.ok(m.closeWidth >= 44, `${width}px: cierre difícil de tocar`);
+    }
+  } finally { browser.close(); }
+});

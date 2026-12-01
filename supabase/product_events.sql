@@ -10,7 +10,8 @@ create table if not exists public.product_events (
     'profile_created', 'auth_magic_link_requested', 'auth_google_started',
     'auth_apple_started', 'reaction_saved', 'feed_post_created',
     'feed_comment_created', 'recommendation_sent', 'profile_opened',
-    'view_session_recorded'
+    'view_session_recorded', 'install_prompt_shown', 'install_started',
+    'install_dismissed', 'install_confirmed', 'installed_app_opened'
   )),
   created_at timestamptz not null default now(),
   session_id uuid not null,

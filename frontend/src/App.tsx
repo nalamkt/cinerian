@@ -8,6 +8,7 @@ import { DiscoveryHub } from "./components/DiscoveryHub";
 import { FeedPanel } from "./components/FeedPanel";
 import { FollowSuggestionsModal } from "./components/FollowSuggestionsModal";
 import { InboxPanel } from "./components/InboxPanel";
+import { InstallGuide } from "./components/InstallGuide";
 import { LoadingState } from "./components/LoadingState";
 import { MediaDetailsProvider } from "./components/MediaDetailsModal";
 import { MutualPanel } from "./components/MutualPanel";
@@ -157,6 +158,9 @@ export default function App() {
   const [inviteLabel, setInviteLabel] = useState("Invitar");
   const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState(false);
   const [showFollowSuggestions, setShowFollowSuggestions] = useState(false);
+  const [onboardingCheckedUserId, setOnboardingCheckedUserId] = useState<string | null>(null);
+  const [trailerPlaying, setTrailerPlaying] = useState(false);
+  const playingTrailerIdsRef = useRef(new Set<number>());
   const viewSessionRef = useRef<ViewSessionRef | null>(null);
   const followSuggestionsLoginRef = useRef<string | null>(null);
   const oneSignalUserRef = useRef<string | null | undefined>(undefined);
@@ -184,6 +188,17 @@ export default function App() {
   );
   const visibleDockItems = useMemo(() => visibleNavigationItems.filter((item) => item.id !== "user"), [visibleNavigationItems]);
   const isDiscoverActive = activeView === "recommendations" && !selectedProfileRoute && !isGlobalSearchOpen;
+
+  useEffect(() => {
+    const onPlayback = (event: Event) => {
+      const { id, playing } = (event as CustomEvent<{ id: number; playing: boolean }>).detail;
+      if (playing) playingTrailerIdsRef.current.add(id);
+      else playingTrailerIdsRef.current.delete(id);
+      setTrailerPlaying(playingTrailerIdsRef.current.size > 0);
+    };
+    window.addEventListener("cinerian:trailer-playback", onPlayback);
+    return () => window.removeEventListener("cinerian:trailer-playback", onPlayback);
+  }, []);
 
   useEffect(() => {
     if (!selectedProfileRoute && !isGlobalSearchOpen && MAIN_NAV_ITEMS.some((item) => item.id === activeView)) {
@@ -374,6 +389,7 @@ export default function App() {
       setIsActiveViewRestored(false);
       setShowWelcomeOnboarding(false);
       setShowFollowSuggestions(false);
+      setOnboardingCheckedUserId(null);
       return () => {
         isMounted = false;
       };
@@ -413,6 +429,7 @@ export default function App() {
       // El onboarding vuelve a aparecer solo si faltan las plataformas.
       setShowWelcomeOnboarding(filters.providerIds.length === 0);
       setShowFollowSuggestions(false);
+      setOnboardingCheckedUserId(userId);
     }
 
     void checkOnboarding();
@@ -980,6 +997,14 @@ export default function App() {
       {!showWelcomeOnboarding && showFollowSuggestions ? (
         <FollowSuggestionsModal userId={session.user.id} onClose={() => setShowFollowSuggestions(false)} />
       ) : null}
+
+      <InstallGuide
+        key={session.user.id}
+        userId={session.user.id}
+        ready={isActiveViewRestored && !isLoading && !isLoadingPublicConfiguration && onboardingCheckedUserId === session.user.id}
+        blocked={showWelcomeOnboarding || showFollowSuggestions || isGlobalSearchOpen || isActivityOpen ||
+          activeView === "inbox" || isDiscoverActive && trailerPlaying}
+      />
 
       <div className={`app-shell app-shell--immersive${isDiscoverActive ? " app-shell--discover" : ""}${isGlobalSearchOpen && !selectedProfileRoute ? " app-shell--search" : ""}`}>
         {error ? <div className="app-alert app-alert--floating">{error}</div> : null}

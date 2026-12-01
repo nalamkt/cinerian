@@ -65,6 +65,8 @@ test("separacion de localhost, preview y produccion; propiedades sin datos perso
   assert.equal(analyticsEnvironment("cinerian.app"), "production");
   assert.equal(analyticsEnvironment("feature-cinerian.vercel.app"), "preview");
   assert.equal(analyticsPlatform("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)"), "ios");
+  assert.equal(analyticsPlatform("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari/605.1", 5), "ios");
+  assert.equal(analyticsPlatform("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari/605.1", 0), "desktop");
   assert.equal(analyticsPlatform("Mozilla/5.0 (Linux; Android 15)"), "android");
   assert.deepEqual(minimalEventMetadata({ emailDomain: "private.test", tmdbId: 123, mediaType: "movie", targetUserId: "uuid" }, "cinerian.app", "Desktop"), {
     environment: "production", platform: "desktop", mediaType: "movie"
