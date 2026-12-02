@@ -84,7 +84,8 @@ test("si YouTube falla, ofrece el póster sin saltar ni valorar el título", () 
   const player = readFileSync(new URL("../src/components/DiscoverTrailerPlayer.tsx", import.meta.url), "utf8");
   const panel = readFileSync(new URL("../src/components/RecommendationPanel.tsx", import.meta.url), "utf8");
   assert.match(player, /onError: \(\{ data \}\) => \{[\s\S]*?setCanRetry\(!isPermanentYouTubeError\(data\)\);\s*setPlaybackError\(true\)/);
-  assert.match(player, /embedUrl && !playbackError && !apiUnavailable \? \(/);
+  assert.match(player, /className=\{!videoId \|\| playbackError \|\| apiUnavailable \? "is-dormant"/);
+  assert.match(player, /: artworkUrl \? \(\s*<img className=\{backdropUrl \? "discover-trailer__backdrop"/);
   assert.match(player, /playbackError && canRetry \? <button type="button" className="discover-trailer__retry"/);
   assert.doesNotMatch(panel, /onUnplayable=|blockedTrailerKeys/);
   assert.doesNotMatch(player, /saveStoredReaction|registerReaction/);
@@ -333,20 +334,19 @@ test("abrir y cerrar la ficha pausa el video sin cambiar el título", () => {
   assert.doesNotMatch(infoClick, /setTrailerHistory|setTrailerHistoryIndex|setDiscoverMode/);
 });
 
-test("el tráiler siguiente se precarga oculto y el actual muestra un cuadro del video mientras carga", () => {
+test("el título actual muestra un cuadro mientras carga y el vecino no monta otro reproductor", () => {
   assert.equal(youtubeThumbnailUrl("https://www.youtube.com/embed/AbC_123-xy"), "https://i.ytimg.com/vi/AbC_123-xy/hqdefault.jpg");
   assert.equal(youtubeThumbnailUrl("https://evil.example/embed/AbC_123-xy"), null);
   assert.equal(youtubeThumbnailUrl(null), null);
-  const preloading = renderToStaticMarkup(createElement(DiscoverTrailerPlayer, {
+  const current = renderToStaticMarkup(createElement(DiscoverTrailerPlayer, {
     title: "Dune", trailerUrl: "https://www.youtube.com/embed/AbC_123-xy", posterUrl: "/p.jpg",
-    active: false, preload: true, soundEnabled: true, onSoundEnabledChange: () => {}
+    active: true, soundEnabled: true, onSoundEnabledChange: () => {}
   }));
-  assert.match(preloading, /discover-trailer__media is-preloading/);
-  assert.match(preloading, /<iframe/);
-  assert.match(preloading, /discover-trailer__cover/);
-  assert.doesNotMatch(preloading, /discover-trailer__sound-toggle|discover-trailer__resume/);
+  assert.equal((current.match(/<iframe/g) ?? []).length, 1);
+  assert.match(current, /discover-trailer__cover/);
   const panel = readFileSync(new URL("../src/components/RecommendationPanel.tsx", import.meta.url), "utf8");
-  assert.match(panel, /key=\{itemKey\(upcomingTrailerItem\)\}[\s\S]*?active=\{false\}[\s\S]*?preload/);
+  assert.equal((panel.match(/<DiscoverTrailerPlayer\b/g) ?? []).length, 1);
+  assert.doesNotMatch(panel, /<DiscoverTrailerPlayer\s+key=/);
   assert.match(panel, /const previewImage = previewTrailerFrame \|\| previewBackdrop \|\| \(item\.posterUrl !== "\/images\/base\.png"/);
 });
 

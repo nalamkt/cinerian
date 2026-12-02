@@ -103,7 +103,7 @@ export function markDiscoveryStartup(stage: StartupStage) {
   if (stages.some((entry) => entry.stage === "first_title_visible")) persistRecentReport();
 }
 
-export function recordDiscoveryStartupMetric(name: "prepared_count" | "queue_bytes" | "refill_ms" | "transition_ms", value: number) {
+export function recordDiscoveryStartupMetric(name: "prepared_count" | "queue_bytes" | "refill_ms" | "transition_ms" | "swipe_to_playing_ms" | "youtube_iframes_active" | "youtube_iframes_created" | "youtube_instances_created" | "youtube_instances_destroyed" | "youtube_player_errors" | "js_heap_used_bytes", value: number) {
   if (!enabled || !Number.isFinite(value)) return;
   metrics[name] = Math.round(value);
   if (stages.some((entry) => entry.stage === "first_title_visible")) persistRecentReport();

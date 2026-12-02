@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type TouchEvent as ReactTouchEvent } from "react";
-import { decideTrailerAutoplayRecovery, recoverBlockedTrailerAutoplay, requestTrailerAutoplay, shouldRestoreTrailerSound } from "../lib/trailerPlayback";
+import { decideTrailerAutoplayRecovery, loadTrailerVideoWithSoundPreference, recoverBlockedTrailerAutoplay, requestTrailerAutoplay, shouldRestoreTrailerSound } from "../lib/trailerPlayback";
 import { completesTrailerSwipe, youtubeThumbnailUrl } from "../lib/discoverTrailer";
 import { chooseTrailerPresentation, shouldExpandTrailerOnRotation, shouldLeaveTrailerOnRotation, type TrailerPresentationMode } from "../lib/trailerFullscreen";
-import { markDiscoveryStartup } from "../lib/discoveryStartupTiming";
+import { markDiscoveryStartup, recordDiscoveryStartupMetric } from "../lib/discoveryStartupTiming";
 
 type DiscoverTrailerPlayerProps = {
+  selectionKey?: string;
   title: string;
   trailerUrl: string | null;
   posterUrl: string;
   backdropUrl?: string | null;
   active: boolean;
-  /** Carga el iframe oculto y en pausa para que al pasar al siguiente arranque sin esperar. */
-  preload?: boolean;
   soundEnabled: boolean;
   onSoundEnabledChange: (enabled: boolean) => void;
   keepImmersive?: boolean;
@@ -29,6 +28,9 @@ type YouTubePlayer = {
   unMute: () => void;
   isMuted: () => boolean;
   getPlayerState: () => number;
+  getVideoUrl?: () => string;
+  loadVideoById: (videoId: string) => void;
+  destroy: () => void;
 };
 
 type YouTubeApi = {
@@ -45,6 +47,9 @@ type YouTubeApi = {
 type YouTubeWindow = Window & { YT?: YouTubeApi; onYouTubeIframeAPIReady?: () => void };
 let apiPromise: Promise<YouTubeApi> | null = null;
 let nextDiagnosticPlayerId = 0;
+let createdPlayers = 0;
+let destroyedPlayers = 0;
+let playerErrors = 0;
 
 /*
   Safari en iPhone pausa el video si se le activa el sonido sin un toque. La
@@ -117,7 +122,18 @@ export function isPermanentYouTubeError(code: number) {
   return code === 2 || code === 100 || code === 101 || code === 150;
 }
 
-export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUrl, active, preload = false, soundEnabled, onSoundEnabledChange, keepImmersive = false, onPresentationChange, onNavigate, canNavigatePrevious = false, canNavigateNext = false }: DiscoverTrailerPlayerProps) {
+export function youtubePlayerVideoId(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.origin !== "https://www.youtube.com") return null;
+    const id = parsed.pathname.match(/^\/embed\/([A-Za-z0-9_-]+)$/)?.[1]
+      ?? (parsed.pathname === "/watch" ? parsed.searchParams.get("v") : null);
+    return id && /^[A-Za-z0-9_-]+$/.test(id) ? id : null;
+  } catch { return null; }
+}
+
+export function DiscoverTrailerPlayer({ selectionKey, title, trailerUrl, posterUrl, backdropUrl, active, soundEnabled, onSoundEnabledChange, keepImmersive = false, onPresentationChange, onNavigate, canNavigatePrevious = false, canNavigateNext = false }: DiscoverTrailerPlayerProps) {
   const diagnosticPlayerId = useRef(0);
   if (!diagnosticPlayerId.current) diagnosticPlayerId.current = ++nextDiagnosticPlayerId;
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -130,6 +146,7 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
   soundEnabledRef.current = soundEnabled;
   const autoplayAttemptRef = useRef<"sound" | "muted" | null>(null);
   const autoplayBlockedRef = useRef(false);
+  const loadAutoplayRetryRef = useRef(false);
   const userPausedRef = useRef(false);
   const autoplayTimerRef = useRef<number | null>(null);
   const soundCheckTimerRef = useRef<number | null>(null);
@@ -137,8 +154,7 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
   const postPlaySoundPendingRef = useRef(false);
   const postPlaySoundAttemptedRef = useRef(false);
   const hasPlayedRef = useRef(false);
-  const [hasMounted, setHasMounted] = useState(active || preload);
-  const [hasStartedPlaying, setHasStartedPlaying] = useState(false);
+  const [playingSelectionKey, setPlayingSelectionKey] = useState<string | null>(null);
   const thumbnailUrl = useMemo(() => youtubeThumbnailUrl(trailerUrl), [trailerUrl]);
   const [apiReady, setApiReady] = useState(false);
   const [apiUnavailable, setApiUnavailable] = useState(false);
@@ -159,26 +175,45 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
   const playingRef = useRef(false);
   const navigationTouchRef = useRef<{ x: number; y: number; startedAt: number } | null>(null);
   const suppressNavigationClickRef = useRef(0);
-  playingRef.current = playbackState === "playing";
-  useEffect(() => {
-    if (!active || preload) return;
-    const id = diagnosticPlayerId.current;
-    window.dispatchEvent(new CustomEvent("cinerian:trailer-playback", { detail: { id, playing: playbackState === "playing" } }));
-    return () => { window.dispatchEvent(new CustomEvent("cinerian:trailer-playback", { detail: { id, playing: false } })); };
-  }, [active, preload, playbackState]);
   const availableUrl = useMemo(
     () => buildDiscoverTrailerUrl(trailerUrl, typeof window === "undefined" ? "https://cinerian.app" : window.location.origin),
-    [trailerUrl, retryCount]
+    [trailerUrl]
   );
-  const embedUrl = hasMounted ? availableUrl : null;
+  const videoId = youtubePlayerVideoId(availableUrl);
+  const selectedKey = selectionKey ?? videoId;
+  const videoIdRef = useRef(videoId);
+  videoIdRef.current = videoId;
+  const selectedKeyRef = useRef(selectedKey);
+  selectedKeyRef.current = selectedKey;
+  const [iframeUrl, setIframeUrl] = useState(active ? availableUrl : null);
+  const bootstrapSelectionRef = useRef<string | null>(active ? selectedKey : null);
+  const embedUrl = iframeUrl;
+  const loadedSelectionRef = useRef<string | null>(null);
+  const lastSelectionRef = useRef<string | null>(selectedKey);
+  const swipeStartRef = useRef<number | null>(null);
+  playingRef.current = playbackState === "playing" && playingSelectionKey === selectedKey;
+  useEffect(() => {
+    if (!active || !videoId) return;
+    const id = diagnosticPlayerId.current;
+    window.dispatchEvent(new CustomEvent("cinerian:trailer-playback", { detail: { id, playing: playingRef.current } }));
+    return () => { window.dispatchEvent(new CustomEvent("cinerian:trailer-playback", { detail: { id, playing: false } })); };
+  }, [active, videoId, playbackState, playingSelectionKey, selectedKey]);
   const hasPlayableVideoRef = useRef(false);
-  hasPlayableVideoRef.current = Boolean(embedUrl && !playbackError && !apiUnavailable && !preload);
+  hasPlayableVideoRef.current = Boolean(videoId && !playbackError && !apiUnavailable);
+  const showVideo = Boolean(videoId && embedUrl && !playbackError && !apiUnavailable);
   const artworkUrl = backdropUrl || (posterUrl && posterUrl !== "/images/base.png" ? posterUrl : null);
 
   function canControl(player: YouTubePlayer) {
     if (!playerReadyRef.current || playerRef.current !== player) return false;
     try { return Boolean((player.getIframe?.() ?? iframeRef.current)?.isConnected); }
     catch { return false; }
+  }
+
+  function playerHasSelectedVideo(player: YouTubePlayer) {
+    if (loadedSelectionRef.current !== selectedKeyRef.current) return false;
+    const playerUrl = player.getVideoUrl?.();
+    const playerVideoId = youtubePlayerVideoId(playerUrl ?? null);
+    return !playerVideoId || playerVideoId === videoIdRef.current;
   }
 
   function present(mode: TrailerPresentationMode) {
@@ -240,7 +275,6 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
   }
 
   useEffect(() => {
-    if (preload) return;
     const orientation = window.matchMedia("(orientation: landscape)");
     const mobile = window.matchMedia("(pointer: coarse) and (max-width: 1100px)");
     landscapeRef.current = orientation.matches;
@@ -280,7 +314,7 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
       requestTokenRef.current += 1;
       if (nativeOwnedRef.current && document.fullscreenElement === mediaRef.current) void document.exitFullscreen().catch(() => undefined);
     };
-  }, [preload]);
+  }, []);
 
   useEffect(() => {
     function handleFullscreenChange() {
@@ -295,8 +329,8 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
   }, []);
 
   useEffect(() => {
-    if (!active || !embedUrl || playbackError || apiUnavailable) leavePresentation(false);
-  }, [active, embedUrl, playbackError, apiUnavailable]);
+    if (!active || !videoId || playbackError || apiUnavailable) leavePresentation(false);
+  }, [active, videoId, playbackError, apiUnavailable]);
 
   useEffect(() => {
     if (presentationMode === "inline" || onPresentationChange) return;
@@ -320,8 +354,11 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
   }, [presentationMode, onPresentationChange]);
 
   useEffect(() => {
-    if (active || preload) setHasMounted(true);
-  }, [active, preload]);
+    if (active && availableUrl && !iframeUrl) {
+      bootstrapSelectionRef.current = selectedKey;
+      setIframeUrl(availableUrl);
+    }
+  }, [active, availableUrl, iframeUrl, selectedKey]);
 
   function clearAutoplayTimer() {
     if (autoplayTimerRef.current !== null) window.clearTimeout(autoplayTimerRef.current);
@@ -359,7 +396,7 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
       const state = player.getPlayerState();
       logTrailerDiagnostic(diagnosticPlayerId.current, "post_play_unmute_result", { preferredSound: soundEnabledRef.current, muted: actualMuted, playerState: state });
       setIsMuted(actualMuted);
-      if (actualMuted || state === 2) browserBlocksAutoplaySound = true;
+      if (state === 2) browserBlocksAutoplaySound = true;
       if (state === 2 && !userPausedRef.current) {
         logTrailerDiagnostic(diagnosticPlayerId.current, "post_play_unmute_recovery", { reason: "playback_paused" });
         attemptPlayback(player, false);
@@ -369,14 +406,20 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
   }
 
   function confirmPlaybackStarted(player: YouTubePlayer, source: "state_change" | "timeout" | "autoplay_blocked") {
+    if (!activeRef.current || !videoIdRef.current || !playerHasSelectedVideo(player)) return;
     logTrailerDiagnostic(diagnosticPlayerId.current, "playback_started", { source, active: activeRef.current, muted: player.isMuted(), preferredSound: soundEnabledRef.current });
     clearAutoplayTimer();
     autoplayAttemptRef.current = null;
     autoplayBlockedRef.current = false;
     hasPlayedRef.current = true;
-    setHasStartedPlaying(true);
+    setPlayingSelectionKey(selectedKeyRef.current);
     setPlaybackState("playing");
     setIsMuted(player.isMuted());
+    if (swipeStartRef.current !== null) recordDiscoveryStartupMetric("swipe_to_playing_ms", performance.now() - swipeStartRef.current);
+    swipeStartRef.current = null;
+    recordDiscoveryStartupMetric("youtube_iframes_active", document.querySelectorAll('iframe[src*="youtube.com/embed/"]').length);
+    const usedHeap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
+    if (usedHeap) recordDiscoveryStartupMetric("js_heap_used_bytes", usedHeap);
     if (!restorePreferredSoundAfterPlaying(player) && !postPlaySoundPendingRef.current) checkActualSound(player);
   }
 
@@ -384,7 +427,7 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
     logTrailerDiagnostic(diagnosticPlayerId.current, "muted_retry_requested", { reason, preferredSound: soundEnabledRef.current });
     logTrailerDiagnostic(diagnosticPlayerId.current, "mute_requested", { reason });
     clearAutoplayTimer();
-    browserBlocksAutoplaySound = true;
+    if (reason === "youtube_blocked") browserBlocksAutoplaySound = true;
     autoplayAttemptRef.current = "muted";
     setIsMuted(true);
     recoverBlockedTrailerAutoplay(player, "sound");
@@ -398,6 +441,11 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
     autoplayTimerRef.current = window.setTimeout(() => {
       const attempted = autoplayAttemptRef.current;
       if (!attempted || !canControl(player)) return;
+      if (!playerHasSelectedVideo(player)) {
+        if (round < PLAYBACK_WATCH_ROUNDS) watchPlaybackStart(player, round + 1);
+        else { autoplayAttemptRef.current = null; setPlaybackState("blocked"); }
+        return;
+      }
       const state = player.getPlayerState();
       const decision = decideTrailerAutoplayRecovery("timeout", attempted, state);
       logTrailerDiagnostic(diagnosticPlayerId.current, "playback_timeout", { attempted, round, playerState: state, muted: player.isMuted(), preferredSound: soundEnabledRef.current, decision });
@@ -427,7 +475,7 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
   }
 
   function attemptPlayback(player: YouTubePlayer, withSound: boolean) {
-    if (!canControl(player)) return;
+    if (!canControl(player) || !videoIdRef.current || !playerHasSelectedVideo(player)) return;
     clearAutoplayTimer();
     autoplayBlockedRef.current = false;
     autoplayAttemptRef.current = withSound ? "sound" : "muted";
@@ -440,38 +488,64 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
   }
 
   useEffect(() => {
+    if (lastSelectionRef.current === selectedKey) return;
+    lastSelectionRef.current = selectedKey;
+    swipeStartRef.current = performance.getEntriesByName("cinerian:discovery:trailer-swipe", "mark").slice(-1)[0]?.startTime ?? null;
+    performance.clearMarks("cinerian:discovery:trailer-swipe");
+    clearAutoplayTimer();
+    if (soundCheckTimerRef.current !== null) window.clearTimeout(soundCheckTimerRef.current);
+    if (postPlaySoundTimerRef.current !== null) window.clearTimeout(postPlaySoundTimerRef.current);
+    soundCheckTimerRef.current = null;
+    postPlaySoundTimerRef.current = null;
+    postPlaySoundPendingRef.current = false;
+    postPlaySoundAttemptedRef.current = false;
+    autoplayAttemptRef.current = null;
+    autoplayBlockedRef.current = false;
+    loadAutoplayRetryRef.current = false;
+    userPausedRef.current = false;
+    hasPlayedRef.current = false;
+    setPlayingSelectionKey(null);
+    setPlaybackState("loading");
+    setPlaybackError(false);
+    setCanRetry(true);
+    setIsMuted(playerRef.current?.isMuted() ?? true);
+  }, [selectedKey]);
+
+  useEffect(() => {
     if (!embedUrl || !iframeRef.current) {
       logTrailerDiagnostic(diagnosticPlayerId.current, "player_not_mounted", { active: activeRef.current, hasTrailer: Boolean(availableUrl) });
       return;
     }
     let cancelled = false;
     const iframe = iframeRef.current;
+    let constructedPlayer: YouTubePlayer | null = null;
     logTrailerDiagnostic(diagnosticPlayerId.current, "player_waiting_for_api", { active: activeRef.current });
     setApiReady(false);
     playerReadyRef.current = false;
     setApiUnavailable(false);
     setPlaybackState("loading");
-    setHasStartedPlaying(false);
+    setPlayingSelectionKey(null);
     setIsMuted(true);
     setPlaybackError(false);
     setCanRetry(true);
     void loadYouTubeApi().then((api) => {
       if (cancelled || !iframe.isConnected) return;
       logTrailerDiagnostic(diagnosticPlayerId.current, "player_constructing", { active: activeRef.current, initiallyMuted: new URL(embedUrl).searchParams.get("mute") === "1", preferredSound: soundEnabledRef.current });
-      playerRef.current = new api.Player(iframe, { events: {
+      constructedPlayer = new api.Player(iframe, { events: {
         onReady: ({ target }) => {
           if (cancelled || !(target.getIframe?.() ?? iframe).isConnected) return;
           playerRef.current = target;
           playerReadyRef.current = true;
-          logTrailerDiagnostic(diagnosticPlayerId.current, "player_ready", { active: activeRef.current, preload, attached: iframe.isConnected, preferredSound: soundEnabledRef.current });
-          if (activeRef.current && !preload) markDiscoveryStartup("player_ready");
+          loadedSelectionRef.current = bootstrapSelectionRef.current;
+          logTrailerDiagnostic(diagnosticPlayerId.current, "player_ready", { active: activeRef.current, attached: iframe.isConnected, preferredSound: soundEnabledRef.current });
+          if (activeRef.current) markDiscoveryStartup("player_ready");
           setApiReady(true);
         },
         onStateChange: ({ data, target }) => {
           const player = playerRef.current;
-          if (cancelled || !player || !canControl(player) || (target && target !== player)) return;
+          if (cancelled || !player || !canControl(player) || !playerHasSelectedVideo(player) || (target && target !== player)) return;
           logTrailerDiagnostic(diagnosticPlayerId.current, "player_state", { state: data, active: activeRef.current, attempted: autoplayAttemptRef.current });
-          if (data === 1) {
+          if (data === 1 && player.getPlayerState() === 1) {
             confirmPlaybackStarted(player, "state_change");
           } else if (data === 2 || data === 0) {
             if (data === 2 && postPlaySoundPendingRef.current && activeRef.current && !userPausedRef.current) {
@@ -489,7 +563,7 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
         },
         onAutoplayBlocked: () => {
           const player = playerRef.current;
-          if (!player || !canControl(player)) return;
+          if (!player || !canControl(player) || !playerHasSelectedVideo(player)) return;
           const playerState = player?.getPlayerState() ?? null;
           const decision = player && autoplayAttemptRef.current ? decideTrailerAutoplayRecovery("blocked", autoplayAttemptRef.current, playerState ?? -1) : null;
           logTrailerDiagnostic(diagnosticPlayerId.current, "autoplay_blocked", { active: activeRef.current, attempted: autoplayAttemptRef.current, playerState, muted: player?.isMuted(), preferredSound: soundEnabledRef.current, decision, ignored: cancelled || !activeRef.current || userPausedRef.current || !autoplayAttemptRef.current });
@@ -498,6 +572,9 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
             confirmPlaybackStarted(player, "autoplay_blocked");
           } else if (decision === "retry-muted" && player) {
             retryAutoplayMuted(player, "youtube_blocked");
+          } else if (autoplayAttemptRef.current === "muted" && !loadAutoplayRetryRef.current) {
+            loadAutoplayRetryRef.current = true;
+            attemptPlayback(player, false);
           } else {
             clearAutoplayTimer();
             autoplayAttemptRef.current = null;
@@ -506,32 +583,43 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
           }
         },
         onError: ({ data }) => {
-          if (cancelled) return;
+          if (cancelled || !playerRef.current || !playerHasSelectedVideo(playerRef.current)) return;
           logTrailerDiagnostic(diagnosticPlayerId.current, "playback_failed", { youtubeError: data, permanent: isPermanentYouTubeError(data) });
+          recordDiscoveryStartupMetric("youtube_player_errors", ++playerErrors);
           clearAutoplayTimer();
           autoplayAttemptRef.current = null;
           setCanRetry(!isPermanentYouTubeError(data));
           setPlaybackError(true);
         }
       } });
+      playerRef.current = constructedPlayer;
+      createdPlayers += 1;
+      recordDiscoveryStartupMetric("youtube_instances_created", createdPlayers);
+      recordDiscoveryStartupMetric("youtube_iframes_created", createdPlayers);
+      logTrailerDiagnostic(diagnosticPlayerId.current, "player_created", { createdPlayers });
     }).catch((error: unknown) => {
       logTrailerDiagnostic(diagnosticPlayerId.current, "api_failed", { errorType: error instanceof Error ? error.name : "unknown" });
       if (!cancelled) { setApiUnavailable(true); setPlaybackError(true); }
     });
     return () => {
-      logTrailerDiagnostic(diagnosticPlayerId.current, "player_cleanup", { active: activeRef.current, preload, ready: playerReadyRef.current, attached: iframe.isConnected });
+      logTrailerDiagnostic(diagnosticPlayerId.current, "player_cleanup", { active: activeRef.current, ready: playerReadyRef.current, attached: iframe.isConnected });
       cancelled = true;
       clearAutoplayTimer();
       if (soundCheckTimerRef.current !== null) window.clearTimeout(soundCheckTimerRef.current);
       if (postPlaySoundTimerRef.current !== null) window.clearTimeout(postPlaySoundTimerRef.current);
       postPlaySoundPendingRef.current = false;
       autoplayAttemptRef.current = null;
-      if (playerRef.current && canControl(playerRef.current)) {
-        try { playerRef.current.pauseVideo(); }
-        catch { /* El iframe ya puede estar desmontado al cambiar de título. */ }
+      if (constructedPlayer) {
+        try {
+          if (canControl(constructedPlayer)) constructedPlayer.pauseVideo();
+          constructedPlayer.destroy();
+        } catch { /* La limpieza no debe operar sobre un iframe ya destruido. */ }
+        destroyedPlayers += 1;
+        recordDiscoveryStartupMetric("youtube_instances_destroyed", destroyedPlayers);
       }
       playerReadyRef.current = false;
       playerRef.current = null;
+      loadedSelectionRef.current = null;
     };
   }, [embedUrl, retryCount]);
 
@@ -541,7 +629,7 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
       logTrailerDiagnostic(diagnosticPlayerId.current, "player_not_ready", { active, apiReady, hasPlayer: Boolean(player) });
       return;
     }
-    if (!active) {
+    if (!active || !videoId) {
       logTrailerDiagnostic(diagnosticPlayerId.current, "inactive_pause_requested");
       clearAutoplayTimer();
       postPlaySoundPendingRef.current = false;
@@ -552,9 +640,28 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
       setPlaybackState("paused");
       return;
     }
+    if (loadedSelectionRef.current !== selectedKey) {
+      clearAutoplayTimer();
+      loadedSelectionRef.current = selectedKey;
+      setPlaybackState("loading");
+      try {
+        const mutedBeforeLoad = player.isMuted();
+        logTrailerDiagnostic(diagnosticPlayerId.current, "video_switch_requested", { preferredSound: soundEnabledRef.current, mutedBeforeLoad, soundBlocked: browserBlocksAutoplaySound });
+        const attempt = loadTrailerVideoWithSoundPreference(player, videoId, soundEnabledRef.current, browserBlocksAutoplaySound);
+        autoplayAttemptRef.current = attempt;
+        setIsMuted(attempt === "muted");
+        if (attempt === "muted") logTrailerDiagnostic(diagnosticPlayerId.current, "mute_requested", { reason: soundEnabledRef.current ? "previously_muted_or_blocked" : "user_preference" });
+        logTrailerDiagnostic(diagnosticPlayerId.current, "video_switch_loaded", { attempt, mutedAfterLoad: player.isMuted() });
+        watchPlaybackStart(player);
+      } catch (error) {
+        logTrailerDiagnostic(diagnosticPlayerId.current, "playback_failed", { errorType: error instanceof Error ? error.name : "unknown" });
+        setPlaybackError(true);
+      }
+      return;
+    }
     if (!userPausedRef.current && !autoplayBlockedRef.current) attemptPlayback(player, hasPlayedRef.current && soundEnabledRef.current && !browserBlocksAutoplaySound);
     else logTrailerDiagnostic(diagnosticPlayerId.current, "autoplay_skipped", { userPaused: userPausedRef.current, previousBlock: autoplayBlockedRef.current });
-  }, [active, apiReady]);
+  }, [active, apiReady, videoId, selectedKey]);
 
   function resumeBlockedPlayback() {
     const player = playerRef.current;
@@ -562,6 +669,30 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
     userPausedRef.current = false;
     logTrailerDiagnostic(diagnosticPlayerId.current, "blocked_resume_requested");
     attemptPlayback(player, false);
+  }
+
+  function retryTrailer() {
+    const player = playerRef.current;
+    const selectedId = videoIdRef.current;
+    setPlaybackError(false);
+    setPlaybackState("loading");
+    setPlayingSelectionKey(null);
+    if (!player || !selectedId || !canControl(player)) {
+      setApiUnavailable(false);
+      setRetryCount((value) => value + 1);
+      return;
+    }
+    try {
+      loadAutoplayRetryRef.current = false;
+      autoplayBlockedRef.current = false;
+      autoplayAttemptRef.current = "muted";
+      loadedSelectionRef.current = selectedKeyRef.current;
+      loadTrailerVideoWithSoundPreference(player, selectedId, false, true);
+      watchPlaybackStart(player);
+    } catch (error) {
+      logTrailerDiagnostic(diagnosticPlayerId.current, "playback_failed", { errorType: error instanceof Error ? error.name : "unknown" });
+      setPlaybackError(true);
+    }
   }
 
   function toggleSound() {
@@ -610,30 +741,29 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
   }
 
   return (
-    <div ref={mediaRef} className={`discover-trailer__media${preload ? " is-preloading" : ""}${!embedUrl || playbackError || apiUnavailable ? " is-poster" : ""}${presentationMode === "immersive" || (keepImmersive && presentationMode !== "native") ? " is-immersive" : ""}`} aria-hidden={preload || undefined}>
+    <div ref={mediaRef} className={`discover-trailer__media${!showVideo ? " is-poster" : ""}${presentationMode === "immersive" || (keepImmersive && presentationMode !== "native") ? " is-immersive" : ""}`}>
       <div className="discover-trailer__frame">
-        {embedUrl && !playbackError && !apiUnavailable ? (
-          <>
-            <iframe
-              key={`${embedUrl}:${retryCount}`}
-              ref={iframeRef}
-              src={embedUrl}
-              title={`Tráiler de ${title}`}
-              allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-              allowFullScreen
-              referrerPolicy="strict-origin-when-cross-origin"
-              tabIndex={preload ? -1 : undefined}
-            />
-            {thumbnailUrl ? <img className={`discover-trailer__cover${hasStartedPlaying || playbackState === "blocked" ? " is-hidden" : ""}`} src={thumbnailUrl} alt="" aria-hidden="true" onLoad={() => { if (active && !preload) markDiscoveryStartup("image_ready"); }} /> : null}
-          </>
+        {embedUrl ? <iframe
+          key={retryCount}
+          ref={iframeRef}
+          src={embedUrl}
+          title={`Tráiler de ${title}`}
+          className={!videoId || playbackError || apiUnavailable ? "is-dormant" : undefined}
+          allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+          allowFullScreen
+          referrerPolicy="strict-origin-when-cross-origin"
+          tabIndex={!videoId || playbackError || apiUnavailable ? -1 : undefined}
+        /> : null}
+        {showVideo && thumbnailUrl ? (
+          <img className={`discover-trailer__cover${playingSelectionKey === selectedKey || playbackState === "blocked" ? " is-hidden" : ""}`} src={thumbnailUrl} alt="" aria-hidden="true" onLoad={() => { if (active) markDiscoveryStartup("image_ready"); }} />
         ) : artworkUrl ? (
-          <img className={backdropUrl ? "discover-trailer__backdrop" : "discover-trailer__poster-fallback"} src={artworkUrl} alt={`Imagen de ${title}`} onLoad={() => { if (active && !preload) markDiscoveryStartup("image_ready"); }} />
+          <img className={backdropUrl ? "discover-trailer__backdrop" : "discover-trailer__poster-fallback"} src={artworkUrl} alt={`Imagen de ${title}`} onLoad={() => { if (active) markDiscoveryStartup("image_ready"); }} />
         ) : (
           <div className="discover-trailer__missing-image">{title}</div>
         )}
       </div>
-      {playbackError && canRetry ? <button type="button" className="discover-trailer__retry" onClick={() => { setPlaybackError(false); setRetryCount((value) => value + 1); }}>Reintentar tráiler</button> : null}
-      {(embedUrl && !apiUnavailable && !playbackError && !preload) || keepImmersive ? (
+      {playbackError && canRetry ? <button type="button" className="discover-trailer__retry" onClick={retryTrailer}>Reintentar tráiler</button> : null}
+      {showVideo || keepImmersive ? (
         <div className="discover-trailer__playback" aria-label="Controles del tráiler">
           {playbackState === "blocked" && active && apiReady ? <button type="button" className="discover-trailer__resume" onClick={resumeBlockedPlayback}>Reproducir tráiler</button> : null}
           {mobilePresentation && active && (playbackState === "playing" || presentationMode !== "inline" || keepImmersive) ? (
@@ -641,7 +771,7 @@ export function DiscoverTrailerPlayer({ title, trailerUrl, posterUrl, backdropUr
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d={presentationMode === "inline" && !keepImmersive ? "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" : "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"} /></svg>
             </button>
           ) : null}
-          {embedUrl && !apiUnavailable && !playbackError && !preload ? <button type="button" className="discover-trailer__sound-toggle" disabled={!apiReady} aria-label={isMuted ? "Activar sonido del tráiler" : "Silenciar tráiler"} onClick={toggleSound}>
+          {showVideo ? <button type="button" className="discover-trailer__sound-toggle" disabled={!apiReady} aria-label={isMuted ? "Activar sonido del tráiler" : "Silenciar tráiler"} onClick={toggleSound}>
             <span className="discover-trailer__playback-label">{isMuted ? "Activar sonido" : "Silenciar"}</span>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" />{isMuted ? <path d="m17 9 5 6m0-6-5 6" /> : <><path d="M17 9a4 4 0 0 1 0 6" /><path d="M20 6a8 8 0 0 1 0 12" /></>}</svg>
           </button> : null}

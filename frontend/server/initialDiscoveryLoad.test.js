@@ -212,13 +212,13 @@ test("Buscar no monta su panel ni inicia sus efectos hasta abrirse por primera v
   assert.match(hub, /if \(showingSearch\) setHasOpenedSearch\(true\)/);
 });
 
-test("el título actual se prepara antes de pedir vecinos y reproductor precargado", () => {
+test("el título actual se prepara antes de pedir vecinos, sin otro reproductor", () => {
   const panel = source("../src/components/RecommendationPanel.tsx");
   assert.match(panel, /const hasShownInitialTitle = initialTitleScope === deckScope/);
   assert.match(panel, /hasShownInitialTitle\s*\? \[shownTrailerItem, upcomingTrailerItem, previousTrailerItem\]\s*: \[shownTrailerItem\]/);
   assert.match(panel, /entriesScope === deckScope && shownTrailerItem/);
   assert.match(panel, /setInitialTitleScope\(deckScope\)/);
-  assert.match(panel, /upcomingTrailerItem && upcomingTrailerUrl/);
+  assert.equal((panel.match(/<DiscoverTrailerPlayer\b/g) ?? []).length, 1);
 });
 
 test("las vistas secundarias y las rutas especiales se descargan sólo al visitarse", () => {
@@ -248,7 +248,7 @@ test("la cola preparada restaura el primer título antes de hidratar vecinos", (
   assert.match(panel, /const third = prepared\[2\]/);
   assert.match(panel, /loadRecommendationPayload\(third\)/);
   assert.match(panel, /if \(!hasShownInitialTitle\) return \(\) => \{ mounted = false; \}/);
-  assert.match(panel, /hasShownInitialTitle && upcomingTrailerItem && upcomingTrailerUrl/);
+  assert.doesNotMatch(panel, /upcomingTrailerUrl|<DiscoverTrailerPlayer\s+key=/);
   assert.match(panel, /markDiscoveryStartup\("cached_first_verified"\)/);
 });
 

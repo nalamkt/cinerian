@@ -34,6 +34,18 @@ export function requestTrailerAutoplay(player: TrailerPlaybackControls, soundEna
   return soundEnabled ? "sound" : "muted";
 }
 
+export function loadTrailerVideoWithSoundPreference(
+  player: Pick<TrailerPlaybackControls, "mute"> & { isMuted: () => boolean; loadVideoById: (videoId: string) => void },
+  videoId: string,
+  preferredSound: boolean,
+  soundBlocked: boolean
+): "sound" | "muted" {
+  const keepSound = preferredSound && !soundBlocked && !player.isMuted();
+  if (!keepSound) player.mute();
+  player.loadVideoById(videoId);
+  return keepSound ? "sound" : "muted";
+}
+
 export function retryTrailerAutoplayMuted(player: TrailerPlaybackControls) {
   player.mute();
   player.playVideo();

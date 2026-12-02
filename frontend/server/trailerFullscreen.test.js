@@ -61,10 +61,10 @@ test("salida manual no reingresa hasta otra rotacion", () => {
 test("rotar y regresar no cambia src, key, video, sonido ni estado del feed", () => {
   const original = buildDiscoverTrailerUrl("https://www.youtube.com/embed/AbC_123-xy", "https://cinerian.app");
   assert.equal(original, buildDiscoverTrailerUrl("https://www.youtube.com/embed/AbC_123-xy", "https://cinerian.app"));
-  assert.match(source, /const availableUrl = useMemo\([\s\S]*?\[trailerUrl, retryCount\]/);
-  assert.match(source, /const embedUrl = hasMounted \? availableUrl : null/);
-  assert.match(source, /if \(!active\) \{[\s\S]*?player\.pauseVideo\(\)/);
-  assert.doesNotMatch(source.slice(source.indexOf("function enterPresentation"), source.indexOf("useEffect(() => {\n    if (preload)")), /loadVideoById|seekTo|setRetryCount|onSoundEnabledChange/);
+  assert.match(source, /const availableUrl = useMemo\([\s\S]*?\[trailerUrl\]/);
+  assert.match(source, /const embedUrl = iframeUrl/);
+  assert.match(source, /if \(!active \|\| !videoId\) \{[\s\S]*?player\.pauseVideo\(\)/);
+  assert.doesNotMatch(source.slice(source.indexOf("function enterPresentation"), source.indexOf("const orientation = window.matchMedia")), /loadVideoById|seekTo|setRetryCount|onSoundEnabledChange/);
 });
 
 test("backdrop sin video no ofrece pantalla completa", () => {
@@ -88,12 +88,12 @@ test("modo horizontal oculta la interfaz del feed y la navegacion solo en Descub
 });
 
 test("salir, cambiar de seccion o desmontar limpia el estado compartido sin reiniciar el iframe", () => {
-  assert.match(source, /if \(!active \|\| !embedUrl \|\| playbackError \|\| apiUnavailable\) leavePresentation\(false\)/);
+  assert.match(source, /if \(!active \|\| !videoId \|\| playbackError \|\| apiUnavailable\) leavePresentation\(false\)/);
   assert.match(source, /document\.documentElement\.classList\.remove\("trailer-presentation"\)/);
   assert.match(source, /document\.body\.classList\.remove\("trailer-presentation"\)/);
   assert.match(source, /document\.documentElement\.classList\.remove\("trailer-immersive"\)/);
   assert.match(source, /if \(manual\) dismissedRef\.current = true/);
-  assert.doesNotMatch(source.slice(source.indexOf("function enterPresentation"), source.indexOf("useEffect(() => {\n    if (active || preload)")), /loadVideoById|seekTo|setRetryCount|onSoundEnabledChange/);
+  assert.doesNotMatch(source.slice(source.indexOf("function enterPresentation"), source.indexOf("function clearAutoplayTimer")), /loadVideoById|seekTo|setRetryCount|onSoundEnabledChange/);
 });
 
 test("swipe vertical en los bordes horizontales usa el cursor existente sin reacciones", () => {

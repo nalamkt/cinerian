@@ -7,9 +7,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
 after(() => vite.close());
-const { readTrailerSoundPreference, saveTrailerSoundPreference, requestTrailerAutoplay, recoverBlockedTrailerAutoplay, decideTrailerAutoplayRecovery, shouldRestoreTrailerSound } =
+const { readTrailerSoundPreference, saveTrailerSoundPreference, requestTrailerAutoplay, loadTrailerVideoWithSoundPreference, recoverBlockedTrailerAutoplay, decideTrailerAutoplayRecovery, shouldRestoreTrailerSound } =
   await vite.ssrLoadModule("/src/lib/trailerPlayback.ts");
-const { DiscoverTrailerPlayer, buildDiscoverTrailerUrl } = await vite.ssrLoadModule("/src/components/DiscoverTrailerPlayer.tsx");
+const { DiscoverTrailerPlayer, buildDiscoverTrailerUrl, youtubePlayerVideoId } = await vite.ssrLoadModule("/src/components/DiscoverTrailerPlayer.tsx");
 const playerSource = readFileSync(new URL("../src/components/DiscoverTrailerPlayer.tsx", import.meta.url), "utf8");
 const deckSource = readFileSync(new URL("../src/components/RecommendationPanel.tsx", import.meta.url), "utf8");
 const styles = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
@@ -38,7 +38,7 @@ test("el sonido arranca encendido y respeta por cuenta a quien lo apagó", () =>
   assert.equal(readTrailerSoundPreference(null, "isidoro"), true);
 });
 
-test("cada iframe nace silenciado para preservar autoplay sin cambiar la URL al alternar sonido", () => {
+test("el único iframe nace silenciado y su URL no depende de la preferencia de sonido", () => {
   const trailerUrl = "https://www.youtube.com/embed/AbC_123-xy";
   const muted = new URL(buildDiscoverTrailerUrl(trailerUrl, "https://cinerian.app"));
   assert.equal(muted.searchParams.get("mute"), "1");
@@ -50,8 +50,9 @@ test("cada iframe nace silenciado para preservar autoplay sin cambiar la URL al 
   }));
   assert.match(render(true), /<iframe[^>]+mute=1/);
   assert.match(render(false), /<iframe[^>]+mute=1/);
-  assert.match(playerSource, /const availableUrl = useMemo\([\s\S]*?\[trailerUrl, retryCount\]/);
-  assert.doesNotMatch(playerSource, /\[trailerUrl, retryCount, soundEnabled\]/);
+  assert.match(playerSource, /const availableUrl = useMemo\([\s\S]*?\[trailerUrl\]/);
+  assert.match(playerSource, /const \[iframeUrl, setIframeUrl\] = useState\(active \? availableUrl : null\)/);
+  assert.doesNotMatch(playerSource, /\[trailerUrl, soundEnabled\]/);
 });
 
 test("se observa el estado real de audio sin cambiar la preferencia ni forzar otro play", () => {
@@ -77,9 +78,11 @@ test("un timeout no silencia un video ya reproduciéndose ni se confunde con blo
   assert.match(playerSource, /if \(decision === "playing"\) \{\s*confirmPlaybackStarted\(player, "timeout"\)/);
   assert.match(playerSource, /logTrailerDiagnostic\(diagnosticPlayerId\.current, "mute_requested", \{ reason \}\)/);
   assert.match(playerSource, /preferredSound: soundEnabledRef\.current/);
+  const retry = playerSource.slice(playerSource.indexOf("function retryAutoplayMuted("), playerSource.indexOf("function watchPlaybackStart("));
+  assert.match(retry, /if \(reason === "youtube_blocked"\) browserBlocksAutoplaySound = true/);
 });
 
-test("un título nuevo intenta autoplay silenciado y conserva la preferencia para restaurarla al reproducir", () => {
+test("un título nuevo conserva el sonido real del reproductor reutilizado sin recrear iframe", () => {
   for (const direction of ["entrada", "siguiente", "anterior", "recarga"]) {
     const { player, calls } = controls();
     assert.equal(requestTrailerAutoplay(player, false), "muted", direction);
@@ -88,7 +91,45 @@ test("un título nuevo intenta autoplay silenciado y conserva la preferencia par
   assert.match(playerSource, /onReady: \(\{ target \}\) => \{[\s\S]*?setApiReady\(true\)/);
   assert.match(playerSource, /if \(!userPausedRef\.current && !autoplayBlockedRef\.current\) attemptPlayback\(player, hasPlayedRef\.current && soundEnabledRef\.current && !browserBlocksAutoplaySound\)/);
   assert.match(playerSource, /hasPlayedRef\.current = true;[\s\S]*?restorePreferredSoundAfterPlaying\(player\)/);
-  assert.match(deckSource, /<DiscoverTrailerPlayer\s+key=\{itemKey\(shownTrailerItem\)\}/);
+  const loadCalls = [];
+  const unmutedPlayer = { isMuted: () => false, mute: () => loadCalls.push("mute"), loadVideoById: (id) => loadCalls.push(`load:${id}`) };
+  assert.equal(loadTrailerVideoWithSoundPreference(unmutedPlayer, "Next_123", true, false), "sound");
+  assert.deepEqual(loadCalls, ["load:Next_123"]);
+  assert.match(playerSource, /loadedSelectionRef\.current !== selectedKey[\s\S]*?loadTrailerVideoWithSoundPreference\(player, videoId, soundEnabledRef\.current, browserBlocksAutoplaySound\)/);
+  assert.match(playerSource, /autoplayAttemptRef\.current = attempt/);
+  assert.match(playerSource, /video_switch_loaded", \{ attempt, mutedAfterLoad: player\.isMuted\(\) \}/);
+  assert.doesNotMatch(deckSource, /<DiscoverTrailerPlayer\s+key=/);
+  assert.equal((deckSource.match(/<DiscoverTrailerPlayer\b/g) ?? []).length, 1);
+});
+
+test("preferencia de silencio y restricción de audio conservan el fallback sin borrar la preferencia", () => {
+  for (const [preferredSound, blocked, actualMuted] of [[false, false, false], [true, true, false], [true, false, true]]) {
+    const calls = [];
+    const player = { isMuted: () => actualMuted, mute: () => calls.push("mute"), loadVideoById: (id) => calls.push(`load:${id}`) };
+    assert.equal(loadTrailerVideoWithSoundPreference(player, "Next_123", preferredSound, blocked), "muted");
+    assert.deepEqual(calls, ["mute", "load:Next_123"]);
+  }
+  const restore = playerSource.slice(playerSource.indexOf("function restorePreferredSoundAfterPlaying("), playerSource.indexOf("function confirmPlaybackStarted("));
+  assert.match(restore, /if \(state === 2\) browserBlocksAutoplaySound = true/);
+  assert.doesNotMatch(restore, /if \(actualMuted \|\| state === 2\) browserBlocksAutoplaySound = true/);
+});
+
+test("dos transiciones reutilizan el audio elegido y un bloqueo vuelve a silencio sin perder la preferencia", () => {
+  const calls = [];
+  let muted = false;
+  const player = {
+    isMuted: () => muted,
+    mute: () => { muted = true; calls.push("mute"); },
+    loadVideoById: (id) => calls.push(`load:${id}`),
+    playVideo: () => calls.push("play")
+  };
+  assert.equal(loadTrailerVideoWithSoundPreference(player, "second", true, false), "sound");
+  assert.equal(loadTrailerVideoWithSoundPreference(player, "third", true, false), "sound");
+  assert.deepEqual(calls, ["load:second", "load:third"]);
+  assert.equal(recoverBlockedTrailerAutoplay(player, "sound"), "muted");
+  assert.deepEqual(calls.slice(-2), ["mute", "play"]);
+  assert.equal(loadTrailerVideoWithSoundPreference(player, "fourth", true, true), "muted");
+  assert.deepEqual(calls.slice(-2), ["mute", "load:fourth"]);
 });
 
 test("la restauración posterior a PLAYING se decide una sola vez y nunca cambia la preferencia", () => {
@@ -124,14 +165,28 @@ test("preferencia silenciada inicia silenciada y bloqueos de audio no la sobresc
   assert.doesNotMatch(playerSource, /onAutoplayBlocked:[\s\S]*?onError:[\s\S]*?onSoundEnabledChange\(false\)/);
 });
 
-test("un único iframe permanece al pausar temporalmente y se desmonta al cambiar de modo", () => {
-  assert.match(playerSource, /const embedUrl = hasMounted \? availableUrl : null/);
-  assert.match(playerSource, /if \(!active\) \{[\s\S]*?player\.pauseVideo\(\)/);
-  assert.match(playerSource, /if \(playerRef\.current && canControl\(playerRef\.current\)\) \{[\s\S]*?playerRef\.current\.pauseVideo\(\)/);
+test("un único iframe persiste al pasar a un backdrop, se pausa y se destruye al salir de Descubrí", () => {
+  assert.match(playerSource, /const embedUrl = iframeUrl/);
+  assert.match(playerSource, /if \(!active \|\| !videoId\) \{[\s\S]*?player\.pauseVideo\(\)/);
+  assert.match(playerSource, /if \(canControl\(constructedPlayer\)\) constructedPlayer\.pauseVideo\(\)/);
   assert.match(playerSource, /function canControl\(player: YouTubePlayer\) \{[\s\S]*?playerReadyRef\.current[\s\S]*?isConnected/);
+  assert.match(playerSource, /constructedPlayer\.destroy\(\)/);
+  assert.match(playerSource, /const videoId = youtubePlayerVideoId\(availableUrl\)/);
   assert.match(deckSource, /discoverMode === "trailers" && shownTrailerItem && !isTrailerEnd \? \(/);
   assert.match(deckSource, /active=\{canPlayTrailer && trailerDetailsReady\}/);
   assert.match(deckSource, /soundEnabled=\{trailerSoundEnabled\}/);
+});
+
+test("IDs del reproductor se validan y los eventos tardíos no cambian el título actual", () => {
+  assert.equal(youtubePlayerVideoId("https://www.youtube.com/embed/AbC_123-xy?playsinline=1"), "AbC_123-xy");
+  assert.equal(youtubePlayerVideoId("https://www.youtube.com/watch?v=Next_123"), "Next_123");
+  assert.equal(youtubePlayerVideoId("https://evil.example/watch?v=Next_123"), null);
+  assert.match(playerSource, /playerHasSelectedVideo\(player\)/);
+  assert.match(playerSource, /onStateChange:[\s\S]*?!playerHasSelectedVideo\(player\)/);
+  assert.match(playerSource, /onError:[\s\S]*?!playerHasSelectedVideo\(playerRef\.current\)/);
+  assert.match(playerSource, /lastSelectionRef\.current === selectedKey[\s\S]*?clearAutoplayTimer\(\)/);
+  assert.match(playerSource, /loadedSelectionRef\.current !== selectedKeyRef\.current/);
+  assert.match(deckSource, /selectionKey=\{itemKey\(shownTrailerItem\)\}/);
 });
 
 test("el autoplay silenciado no muestra avisos ni deja un bloque visual vacío", () => {

@@ -1521,6 +1521,7 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile, onIniti
 
   function startTrailerTransition(movement: { history: DiscoveryItem[]; index: number }, direction: "next" | "previous", offset = 0) {
     const transitionStarted = performance.now();
+    if (offset !== 0) performance.mark("cinerian:discovery:trailer-swipe");
     if (trailerTransitionTimerRef.current !== null) window.clearTimeout(trailerTransitionTimerRef.current);
     trailerPaneRef.current?.style.setProperty("--trailer-drag", `${offset}px`);
     setDragPreview(null);
@@ -1825,7 +1826,6 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile, onIniti
   const trailerDetailsReady = Boolean(shownTrailerKey && (shownTrailerKey in trailerDetails || shownTrailerPayload));
   const shownTrailerDetails = (shownTrailerKey ? trailerDetails[shownTrailerKey] : null) ?? shownTrailerPayload?.details ?? null;
   const shownTrailerWatchOptions = shownTrailerPayload?.watchOptions ?? EMPTY_WATCH;
-  const upcomingTrailerUrl = upcomingTrailerItem ? trailerDetails[itemKey(upcomingTrailerItem)]?.trailerUrl ?? null : null;
   const shownTrailerBackdrop = shownTrailerItem?.backdropUrl || shownTrailerDetails?.backdropUrl || null;
   const shownTrailerGenres = shownTrailerDetails?.genres.length ? shownTrailerDetails.genres : shownTrailerItem?.genres ?? [];
   const shownTrailerSeasonCount = shownTrailerItem?.mediaType === "tv"
@@ -2090,13 +2090,8 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile, onIniti
             })()}
           </div> : null}
           <div className="discover-trailer__current">
-          {/*
-            Anterior, actual y siguiente en el orden del historial, con su key:
-            al pasar, el precargado se reutiliza y React nunca mueve un iframe
-            ya cargado (moverlo lo recargaría).
-          */}
           <DiscoverTrailerPlayer
-              key={itemKey(shownTrailerItem)}
+              selectionKey={itemKey(shownTrailerItem)}
               title={shownTrailerItem.title}
               trailerUrl={shownTrailerDetails?.trailerUrl ?? null}
               posterUrl={shownTrailerItem.posterUrl}
@@ -2110,19 +2105,6 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile, onIniti
               canNavigatePrevious={Boolean(previousTrailerItem)}
               canNavigateNext={Boolean(upcomingTrailerItem)}
           />
-          {hasShownInitialTitle && upcomingTrailerItem && upcomingTrailerUrl ? (
-            <DiscoverTrailerPlayer
-              key={itemKey(upcomingTrailerItem)}
-              title={upcomingTrailerItem.title}
-              trailerUrl={upcomingTrailerUrl}
-              posterUrl={upcomingTrailerItem.posterUrl}
-              backdropUrl={upcomingTrailerItem.backdropUrl}
-              active={false}
-              preload
-              soundEnabled={trailerSoundEnabled}
-              onSoundEnabledChange={changeTrailerSound}
-            />
-          ) : null}
           <div className="discover-trailer__info"
             onClickCapture={(event) => {
               if (Date.now() < suppressTrailerInfoClickUntilRef.current) {

@@ -14541,7 +14541,9 @@ textarea {
   border-radius: 16px;
   background: #050609;
 }
-.discover-trailer__frame iframe { width: 100%; height: 100%; border: 0; }
+.discover-trailer__frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.discover-trailer__frame iframe.is-dormant { visibility: hidden; pointer-events: none; }
+.discover-trailer__media.is-poster .discover-trailer__frame img { position: absolute; inset: 0; }
 .discover-trailer__frame img,
 .discover-trailer__preparing img { width: 100%; height: 100%; object-fit: contain; }
 .discover-trailer__frame img.discover-trailer__backdrop,
@@ -14565,16 +14567,6 @@ textarea {
   cursor: pointer;
 }
 .discover-trailer__media { position: relative; }
-/* Tráiler siguiente: cargado y en pausa, fuera del flujo y sin poder tocarse. */
-.discover-trailer__media.is-preloading {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: -1;
-  width: min(100%, 700px);
-  visibility: hidden;
-  pointer-events: none;
-}
 .discover-trailer__frame { position: relative; }
 .discover-trailer__frame img.discover-trailer__cover {
   position: absolute;
