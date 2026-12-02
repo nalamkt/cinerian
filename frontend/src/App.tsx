@@ -5,16 +5,10 @@ import { AppViewStack } from "./components/AppViewStack";
 import { ActivityPopover } from "./components/ActivityPopover";
 import { CinerianLogo } from "./components/CinerianLogo";
 import { DiscoveryHub } from "./components/DiscoveryHub";
-import { FeedPanel } from "./components/FeedPanel";
 import { FollowSuggestionsModal } from "./components/FollowSuggestionsModal";
-import { InboxPanel } from "./components/InboxPanel";
 import { InstallGuide } from "./components/InstallGuide";
 import { LoadingState } from "./components/LoadingState";
 import { MediaDetailsProvider } from "./components/MediaDetailsModal";
-import { MutualPanel } from "./components/MutualPanel";
-import { ProfilePanel } from "./components/ProfilePanel";
-import { SharedUserPage } from "./components/SharedUserPage";
-import { UserProfilePage } from "./components/UserProfilePage";
 import { VisualReadyGate } from "./components/VisualReadyGate";
 import { WelcomeOnboarding } from "./components/WelcomeOnboarding";
 import { useAuth } from "./hooks/useAuth";
@@ -25,6 +19,9 @@ import { MAIN_NAV_ITEMS, MOBILE_NAV_ITEMS, requestedApbView, resolveApbView } fr
 import { recordAppActivity, trackProductEvent } from "./lib/analytics";
 import { signOut } from "./lib/auth";
 import { fetchDiscoverFilters } from "./lib/discoverFilters";
+import { clearDiscoveryQueues } from "./lib/discoveryQueue";
+import type { DiscoverFilters } from "./lib/tmdb";
+import { markDiscoveryStartup } from "./lib/discoveryStartupTiming";
 import { fetchUnreadInboxCount, INBOX_UPDATED_EVENT } from "./lib/inbox";
 import { createAndShareInvite, PENDING_INVITE_STORAGE_KEY } from "./lib/invites";
 import { clearOneSignalUser, identifyOneSignalUser } from "./lib/oneSignal";
@@ -35,8 +32,15 @@ import {
   shareProfileLink
 } from "./lib/profileShare";
 import { hasSupabaseEnv, supabase } from "./lib/supabase";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { Profile } from "./lib/auth";
+
+const FeedPanel = lazy(() => import("./components/FeedPanel").then((module) => ({ default: module.FeedPanel })));
+const InboxPanel = lazy(() => import("./components/InboxPanel").then((module) => ({ default: module.InboxPanel })));
+const MutualPanel = lazy(() => import("./components/MutualPanel").then((module) => ({ default: module.MutualPanel })));
+const ProfilePanel = lazy(() => import("./components/ProfilePanel").then((module) => ({ default: module.ProfilePanel })));
+const SharedUserPage = lazy(() => import("./components/SharedUserPage").then((module) => ({ default: module.SharedUserPage })));
+const UserProfilePage = lazy(() => import("./components/UserProfilePage").then((module) => ({ default: module.UserProfilePage })));
 export const FEED_SCROLL_TO_TOP_EVENT = "cinerian:feed-scroll-to-top";
 export const FEED_REFRESH_EDITORIAL_EVENT = "cinerian:feed-refresh-editorial";
 const ACTIVE_VIEW_STORAGE_KEY = "cinerian:active-view";
@@ -160,6 +164,7 @@ export default function App() {
   const [showFollowSuggestions, setShowFollowSuggestions] = useState(false);
   const [onboardingCheckedUserId, setOnboardingCheckedUserId] = useState<string | null>(null);
   const [trailerPlaying, setTrailerPlaying] = useState(false);
+  const [discoverReadyUserId, setDiscoverReadyUserId] = useState<string | null>(null);
   const playingTrailerIdsRef = useRef(new Set<number>());
   const viewSessionRef = useRef<ViewSessionRef | null>(null);
   const followSuggestionsLoginRef = useRef<string | null>(null);
@@ -170,6 +175,7 @@ export default function App() {
   const restoredActiveViewUserRef = useRef<string | null>(null);
   const persistedActiveViewUserRef = useRef<string | null>(null);
   const lastMeasuredViewRef = useRef<string | null>(null);
+  const initialUnreadUserRef = useRef<string | null>(null);
   const accessControl = useMemo(
     () =>
       getAccessControl({
@@ -404,6 +410,7 @@ export default function App() {
     const userId = sessionUserId;
     followSuggestionsLoginRef.current = userId;
     hasAppliedDefaultViewRef.current = false;
+    let discoverChecksOnboarding = false;
 
     if (!selectedProfileRoute) {
       const requested = resolveApbView(getRequestedView(), canSearch, canDiscover);
@@ -412,9 +419,12 @@ export default function App() {
       const initial = [requested, stored, preferred].find((view) =>
         view && (view === "recommendations" ? hasDiscoveryAccess : accessControl.canAccessView(view))
       );
-      setActiveView(initial ?? visibleDockItems[0]?.id ?? "user");
+      const firstView = initial ?? visibleDockItems[0]?.id ?? "user";
+      discoverChecksOnboarding = firstView === "recommendations";
+      setActiveView(firstView);
       restoredActiveViewUserRef.current = userId;
       setIsActiveViewRestored(true);
+      markDiscoveryStartup("view_restored");
       if (window.location.pathname !== "/") {
         window.history.replaceState({}, "", "/");
       }
@@ -430,9 +440,15 @@ export default function App() {
       setShowWelcomeOnboarding(filters.providerIds.length === 0);
       setShowFollowSuggestions(false);
       setOnboardingCheckedUserId(userId);
+      markDiscoveryStartup("onboarding_checked");
     }
 
-    void checkOnboarding();
+    if (!discoverChecksOnboarding) {
+      void checkOnboarding().catch(() => {
+        // Sin filtros confirmados no decidimos si corresponde onboarding.
+        // Descubrí conserva su estado de error y permite reintentar esa lectura.
+      });
+    }
     return () => {
       isMounted = false;
     };
@@ -584,7 +600,7 @@ export default function App() {
             <path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" />
           </svg>
         </button>
-        <button type="button" className="recommendation-action-button recommendation-action-button--small" data-tooltip="Salir" aria-label="Cerrar sesión" onClick={() => void signOut()}>
+        <button type="button" className="recommendation-action-button recommendation-action-button--small" data-tooltip="Salir" aria-label="Cerrar sesión" onClick={() => void signOut().then(() => clearDiscoveryQueues(session!.user.id))}>
           <LogoutIcon />
         </button>
       </div>
@@ -705,7 +721,6 @@ export default function App() {
       void loadUnreadCount();
     }
 
-    void loadUnreadCount();
     window.addEventListener(INBOX_UPDATED_EVENT, handleInboxUpdated as EventListener);
 
     const inboxChannel = supabase
@@ -745,6 +760,18 @@ export default function App() {
       }
     };
   }, [sessionUserId]);
+
+  useEffect(() => {
+    if (!sessionUserId) {
+      initialUnreadUserRef.current = null;
+      return;
+    }
+    if (!isActiveViewRestored && !selectedProfileRoute) return;
+    if (isDiscoverActive && discoverReadyUserId !== sessionUserId) return;
+    if (initialUnreadUserRef.current === sessionUserId) return;
+    initialUnreadUserRef.current = sessionUserId;
+    window.dispatchEvent(new CustomEvent(INBOX_UPDATED_EVENT, { detail: { userId: sessionUserId } }));
+  }, [sessionUserId, isActiveViewRestored, selectedProfileRoute, isDiscoverActive, discoverReadyUserId]);
 
   function handleOpenUserProfile(profileRef: { userId: string; username?: string }) {
     setIsGlobalSearchOpen(false);
@@ -850,8 +877,11 @@ export default function App() {
   function renderActiveView() {
     return (
       <AppViewStack
+        key={session!.user.id}
         activeView={activeView}
         showProfile={Boolean(selectedProfileRoute)}
+        deferInactive
+        ready={isActiveViewRestored}
         recommendations={hasDiscoveryAccess ? (
           <DiscoveryHub
             userId={session!.user.id}
@@ -865,17 +895,28 @@ export default function App() {
             isGlobalSearchOpen={isGlobalSearchOpen}
             onCloseSearch={closeGlobalSearch}
             onOpenUserProfile={handleOpenUserProfile}
+            onInitialTitleReady={setDiscoverReadyUserId}
+            onFiltersReady={(readyUserId: string, filters: DiscoverFilters) => {
+              if (readyUserId !== session!.user.id) return;
+              setShowWelcomeOnboarding(filters.providerIds.length === 0);
+              setShowFollowSuggestions(false);
+              setOnboardingCheckedUserId(readyUserId);
+              markDiscoveryStartup("onboarding_checked");
+            }}
           />
         ) : null}
         mutual={accessControl.canAccessView("mutual") ? (
+          <Suspense fallback={<LoadingState label="Cargando En común..." />}>
           <MutualPanel
             key={session!.user.id}
             userId={session!.user.id}
             active={activeView === "mutual" && !selectedProfileRoute}
             onCompare={handleCompareUser}
           />
+          </Suspense>
         ) : null}
         feed={
+          <Suspense fallback={<LoadingState label="Cargando Inicio..." />}>
           <FeedPanel
             userId={session!.user.id}
             profile={localProfile}
@@ -886,16 +927,20 @@ export default function App() {
             highlightedPost={highlightedFeedPost}
             onHighlightHandled={() => setHighlightedFeedPost(null)}
           />
+          </Suspense>
         }
         inbox={accessControl.canAccessView("inbox") ? (
+          <Suspense fallback={<LoadingState label="Cargando conversaciones..." />}>
           <InboxPanel
             userId={session!.user.id}
             active={activeView === "inbox" && !selectedProfileRoute}
             openTarget={inboxTarget}
             onStartRecommendation={canSearch ? () => handleChangeView("search") : undefined}
           />
+          </Suspense>
         ) : null}
         user={
+          <Suspense fallback={<LoadingState label="Cargando tu cuenta..." />}>
           <ProfilePanel
             userId={session!.user.id}
             viewerUserId={session!.user.id}
@@ -910,8 +955,10 @@ export default function App() {
             onNavigateToSearch={accessControl.canAccessView("search") ? () => handleChangeView("search") : undefined}
             onNavigateToWatching={() => handleChangeView("watching")}
           />
+          </Suspense>
         }
         profile={selectedProfileRoute ? (
+          <Suspense fallback={<LoadingState label="Cargando perfil..." />}>
           <UserProfilePage
             key={selectedProfileRoute.userId ?? selectedProfileRoute.username}
             currentUserId={session!.user.id}
@@ -921,6 +968,7 @@ export default function App() {
             onNavigateToSearch={accessControl.canAccessView("search") ? () => handleChangeView("search") : undefined}
             onNavigateToWatching={() => handleChangeView("watching")}
           />
+          </Suspense>
         ) : null}
       />
     );
@@ -940,7 +988,7 @@ export default function App() {
 
   if (!session) {
     if (selectedProfileRoute) {
-      return <SharedUserPage username={selectedProfileRoute.username} />;
+      return <Suspense fallback={<LoadingState label="Cargando perfil..." />}><SharedUserPage username={selectedProfileRoute.username} /></Suspense>;
     }
 
     return (
@@ -1001,7 +1049,7 @@ export default function App() {
       <InstallGuide
         key={session.user.id}
         userId={session.user.id}
-        ready={isActiveViewRestored && !isLoading && !isLoadingPublicConfiguration && onboardingCheckedUserId === session.user.id}
+        ready={isActiveViewRestored && !isLoading && !isLoadingPublicConfiguration && onboardingCheckedUserId === session.user.id && (!canDiscover || discoverReadyUserId === session.user.id)}
         blocked={showWelcomeOnboarding || showFollowSuggestions || isGlobalSearchOpen || isActivityOpen ||
           activeView === "inbox" || isDiscoverActive && trailerPlaying}
       />

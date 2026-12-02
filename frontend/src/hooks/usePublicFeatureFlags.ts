@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AppView, ProductFeature } from "../lib/access";
 import { fetchPublicAppConfiguration } from "../lib/admin";
+import { markDiscoveryStartup } from "../lib/discoveryStartupTiming";
 
 export function usePublicFeatureFlags() {
   const [enabledFeatures, setEnabledFeatures] = useState<ProductFeature[] | null>(null);
@@ -23,6 +24,7 @@ export function usePublicFeatureFlags() {
           setDefaultView("feed");
         }
       } finally {
+        markDiscoveryStartup("public_flags_ready");
         if (isMounted) {
           setIsLoading(false);
         }

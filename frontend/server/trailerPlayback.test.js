@@ -100,13 +100,13 @@ test("la restauración posterior a PLAYING se decide una sola vez y nunca cambia
   const restore = playerSource.slice(playerSource.indexOf("function restorePreferredSoundAfterPlaying("), playerSource.indexOf("function confirmPlaybackStarted("));
   assert.match(restore, /postPlaySoundAttemptedRef\.current = true;[\s\S]*?player\.unMute\(\)/);
   assert.match(restore, /const actualMuted = player\.isMuted\(\)/);
-  assert.match(restore, /playerRef\.current !== player \|\| !activeRef\.current/);
+  assert.match(restore, /!canControl\(player\) \|\| !activeRef\.current/);
   assert.match(restore, /"post_play_unmute_requested"/);
   assert.match(restore, /"post_play_unmute_result"/);
   assert.match(restore, /"post_play_unmute_failed"/);
   assert.doesNotMatch(restore, /onSoundEnabledChange|loadVideoById|retryCount/);
-  assert.match(playerSource, /postPlaySoundPendingRef\.current = false;[\s\S]*?"post_play_unmute_recovery"[\s\S]*?attemptPlayback\(playerRef\.current, false\)/);
-  assert.match(playerSource, /"post_play_unmute_result", \{ preferredSound: soundEnabledRef\.current, muted: playerRef\.current\.isMuted\(\), playerState: data \}/);
+  assert.match(playerSource, /postPlaySoundPendingRef\.current = false;[\s\S]*?"post_play_unmute_recovery"[\s\S]*?attemptPlayback\(player, false\)/);
+  assert.match(playerSource, /"post_play_unmute_result", \{ preferredSound: soundEnabledRef\.current, muted: player\.isMuted\(\), playerState: data \}/);
 });
 
 test("preferencia silenciada inicia silenciada y bloqueos de audio no la sobrescriben", () => {
@@ -127,7 +127,8 @@ test("preferencia silenciada inicia silenciada y bloqueos de audio no la sobresc
 test("un único iframe permanece al pausar temporalmente y se desmonta al cambiar de modo", () => {
   assert.match(playerSource, /const embedUrl = hasMounted \? availableUrl : null/);
   assert.match(playerSource, /if \(!active\) \{[\s\S]*?player\.pauseVideo\(\)/);
-  assert.match(playerSource, /if \(playerRef\.current && iframe\.isConnected\) \{[\s\S]*?playerRef\.current\.pauseVideo\(\)/);
+  assert.match(playerSource, /if \(playerRef\.current && canControl\(playerRef\.current\)\) \{[\s\S]*?playerRef\.current\.pauseVideo\(\)/);
+  assert.match(playerSource, /function canControl\(player: YouTubePlayer\) \{[\s\S]*?playerReadyRef\.current[\s\S]*?isConnected/);
   assert.match(deckSource, /discoverMode === "trailers" && shownTrailerItem && !isTrailerEnd \? \(/);
   assert.match(deckSource, /active=\{canPlayTrailer && trailerDetailsReady\}/);
   assert.match(deckSource, /soundEnabled=\{trailerSoundEnabled\}/);

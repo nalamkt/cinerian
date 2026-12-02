@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { createServer } from "vite";
 
 const chromePath = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
@@ -79,6 +80,99 @@ const chatMarkup = `<div class="app-shell app-shell--immersive" style="--inbox-v
   </article></div></div></div></div></section></div></main></div></div>`;
 
 const watchlistMarkup = `<div class="app-shell app-shell--immersive"><header class="app-topbar"><div class="app-topbar__navigation"><button class="app-topbar__brand">Cinerian</button></div><div class="app-topbar__actions"><div class="app-topbar__search-slot is-open"><div class="app-topbar__search-popover"><input type="search" aria-label="Buscar"></div></div></div></header><div class="workspace-grid"><main class="workspace-content"><section class="panel profile-panel profile-panel--watchlist"><div class="profile-tabs profile-tabs--watchlist-mobile"><div class="watchlist-mobile-header"><div class="watchlist-mobile-header__row"><div class="watchlist-mobile-header__title"><h2>Watchlist</h2></div><button class="watchlist-filter-button">Filtrar</button></div></div><div class="profile-grid profile-grid--library"><article class="title-card">Película</article><article class="title-card">Serie</article></div></div></section></main></div></div>`;
+
+test("la guía aparece al quedar lista, se recupera tras un bloqueo y recuerda la X al recargar", { skip: !existsSync(chromePath) }, async () => {
+  const vite = await createServer({ envFile: false, define: {
+    "import.meta.env.VITE_SUPABASE_URL": JSON.stringify(""),
+    "import.meta.env.VITE_SUPABASE_ANON_KEY": JSON.stringify(""),
+    "import.meta.env.VITE_TMDB_API_KEY": JSON.stringify("")
+  }, server: { host: "127.0.0.1", port: 0, strictPort: false } });
+  await vite.listen();
+  const port = vite.httpServer.address().port;
+  const browser = await connectChrome();
+  const evaluate = async (expression) => (await browser.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
+  const mount = async () => {
+    await browser.send("Page.navigate", { url: `http://127.0.0.1:${port}/` });
+    for (let attempt = 0; attempt < 80; attempt++) {
+      if (await evaluate("document.readyState === 'complete'")) break;
+      await delay(50);
+    }
+    await evaluate("(() => { const script = document.createElement('script'); script.type = 'module'; script.src = '/server/installGuideHarness.js'; document.body.append(script); return true; })()");
+    for (let attempt = 0; attempt < 80; attempt++) {
+      if (await evaluate("typeof window.setGuideReady === 'function'")) return;
+      await delay(50);
+    }
+    throw new Error("La guía de prueba no se montó");
+  };
+  try {
+    await browser.send("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1", platform: "iPhone" });
+    await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: "const originalFetch = window.fetch.bind(window); window.fetch = (input, init) => { const url = new URL(typeof input === 'string' ? input : input.url, location.href); return url.origin === location.origin ? originalFetch(input, init) : Promise.reject(new Error('External requests blocked in test')); };" });
+    await mount();
+    await delay(80);
+    await evaluate("document.activeElement?.blur()");
+    assert.equal(await evaluate("Boolean(document.querySelector('.install-guide'))"), false);
+    await evaluate("window.setGuideReady(true)");
+    await delay(80);
+    assert.equal(await evaluate("Boolean(document.querySelector('.install-guide'))"), true,
+      JSON.stringify(await evaluate("({ ua: navigator.userAgent, visibility: document.visibilityState, focused: document.activeElement?.tagName, host: document.querySelector('#install-guide-test-host')?.innerHTML, standalone: navigator.standalone, display: matchMedia('(display-mode: standalone)').matches })")));
+    await evaluate("window.setGuideBlocked(true)");
+    await delay(40);
+    assert.equal(await evaluate("Boolean(document.querySelector('.install-guide'))"), false);
+    await evaluate("window.setGuideBlocked(false)");
+    await delay(40);
+    assert.equal(await evaluate("Boolean(document.querySelector('.install-guide'))"), true);
+    await evaluate("document.querySelector('.install-guide__close').click()");
+    await delay(40);
+    assert.equal(await evaluate("Boolean(document.querySelector('.install-guide'))"), false);
+    assert.equal(await evaluate("sessionStorage.getItem('cinerian:install-guide:session-dismissed:guide-test-a')"), "1");
+    await mount();
+    await delay(80);
+    await evaluate("document.activeElement?.blur()");
+    await evaluate("window.setGuideReady(true)");
+    await delay(40);
+    assert.equal(await evaluate("Boolean(document.querySelector('.install-guide'))"), false);
+    await evaluate("window.setGuideUser('guide-test-b')");
+    await delay(40);
+    assert.equal(await evaluate("Boolean(document.querySelector('.install-guide'))"), true);
+    await evaluate("document.querySelector('.install-guide__install').click()");
+    await delay(40);
+    assert.equal(await evaluate("sessionStorage.getItem('cinerian:install-guide:session-dismissed:guide-test-b')"), "1");
+    await evaluate("window.setGuideUser('guide-test-c')");
+    await delay(40);
+    assert.equal(await evaluate("Boolean(document.querySelector('.install-guide'))"), true);
+    await evaluate("document.querySelector('.install-guide__later').click()");
+    await delay(40);
+    assert.equal(await evaluate("Number(localStorage.getItem('cinerian:install-guide:dismissed-until:guide-test-c')) > Date.now() + 6 * 86400000"), true);
+    await mount();
+    await delay(80);
+    await evaluate("document.activeElement?.blur()");
+    await evaluate("window.setGuideUser('guide-test-c'); window.setGuideReady(true)");
+    await delay(40);
+    assert.equal(await evaluate("Boolean(document.querySelector('.install-guide'))"), false);
+  } finally {
+    browser.close();
+    await vite.close();
+  }
+});
+
+test("el esqueleto de Descubrí ocupa el canvas sin desbordar mobile ni desktop", { skip: !existsSync(chromePath) }, async () => {
+  const browser = await connectChrome();
+  try {
+    for (const width of [320, 375, 390, 430, 1024, 1280, 1440]) {
+      await browser.send("Emulation.setDeviceMetricsOverride", { width, height: 800, screenWidth: width, screenHeight: 800, deviceScaleFactor: 1, mobile: width < 901 });
+      const result = await browser.send("Runtime.evaluate", {
+        expression: `(() => { document.querySelector('#root').innerHTML = '<section class="discover"><div class="discover-loading-gate"><div class="discover-loading-gate__skeleton"><div class="discover-loading-gate__media"></div><div class="discover-loading-gate__info"><span class="discover-loading-gate__line discover-loading-gate__line--title"></span><span class="discover-loading-gate__line"></span></div></div><p class="discover-loading-gate__status">Preparando Descubrí...</p></div></section>'; const media = document.querySelector('.discover-loading-gate__media').getBoundingClientRect(); const info = document.querySelector('.discover-loading-gate__info').getBoundingClientRect(); return { pageWidth: document.documentElement.scrollWidth, media: { left: media.left, right: media.right, top: media.top, bottom: media.bottom, width: media.width, height: media.height }, info: { left: info.left, top: info.top, width: info.width } }; })()`,
+        returnByValue: true
+      });
+      const measured = result.result.value;
+      assert.ok(measured.pageWidth <= width, `${width}px: desborde horizontal`);
+      assert.ok(measured.media.left >= 0 && measured.media.right <= width, `${width}px: skeleton fuera del viewport`);
+      assert.ok(Math.abs(measured.media.width / measured.media.height - 16 / 9) < 0.03, `${width}px: skeleton no es horizontal`);
+      if (width < 780) assert.ok(measured.info.top >= measured.media.bottom, `${width}px: información superpuesta`);
+      else assert.ok(measured.info.left >= measured.media.right, `${width}px: columnas superpuestas`);
+    }
+  } finally { browser.close(); }
+});
 
 test("el hilo mantiene cabecera y compositor visibles mientras solo se desplazan mensajes", { skip: !existsSync(chromePath) }, async () => {
   const browser = await connectChrome();
@@ -230,19 +324,36 @@ test("en desktop el buscador abierto ocupa el header, entre Watchlist y las noti
 test("la guía de instalación cabe sobre el dock móvil sin desbordar", { skip: !existsSync(chromePath) }, async () => {
   const browser = await connectChrome();
   try {
-    const markup = `<div class="app-shell app-shell--immersive"><header class="app-topbar"><nav class="dock"><div class="dock__items"><div class="dock__nav"><button class="dock__button">Descubrí</button><button class="dock__button">En común</button><button class="dock__button">Viendo</button><button class="dock__button">Watchlist</button><button class="dock__button">Perfil</button></div></div></nav></header></div><aside class="install-guide" role="dialog" aria-modal="false"><button class="install-guide__close">×</button><div class="install-guide__heading"><img width="50" height="50"><div><span class="install-guide__eyebrow">Cinerian en tu teléfono</span><h2>¡Llevá Cinerian con vos!</h2></div></div><p>Acceso directo · Se siente como una app · Avisos si los activás en Mi cuenta</p><ol class="install-guide__steps"><li><span>1</span>Tocá Compartir</li><li><span>2</span>Elegí Agregar a inicio</li><li><span>3</span>Tocá Agregar y abrí Cinerian desde su icono.</li></ol><div class="install-guide__actions"><button class="install-guide__later">Ahora no</button></div></aside>`;
-    for (const width of [320, 375, 390, 430, 1024]) {
+    const step = (title, description) => `<li><span class="install-guide__step-icon"><svg viewBox="0 0 24 24"><path d="M12 16V3m0 0L8 7m4-4 4 4M5 12v8h14v-8"></path></svg></span><div class="install-guide__step-copy"><strong>${title}</strong><span>${description}</span></div></li>`;
+    const shell = `<div class="app-shell app-shell--immersive"><header class="app-topbar"><nav class="dock"><div class="dock__items"><div class="dock__nav"><button class="dock__button">Descubrí</button><button class="dock__button">En común</button><button class="dock__button">Viendo</button><button class="dock__button">Watchlist</button><button class="dock__button">Perfil</button></div></div></nav></header></div>`;
+    for (const width of [320, 375, 390, 402, 1024]) {
       await browser.send("Emulation.setDeviceMetricsOverride", { width, height: 800, screenWidth: width, screenHeight: 800, deviceScaleFactor: 1, mobile: width < 901 });
-      const { result } = await browser.send("Runtime.evaluate", {
-        expression: `(() => { document.querySelector('#root').innerHTML = ${JSON.stringify(markup)}; const guide = document.querySelector('.install-guide'); const dock = document.querySelector('.app-topbar .dock'); const r = guide.getBoundingClientRect(); return { display: getComputedStyle(guide).display, left: r.left, right: r.right, top: r.top, bottom: r.bottom, dockTop: dock.getBoundingClientRect().top, pageWidth: document.documentElement.scrollWidth, closeWidth: document.querySelector('.install-guide__close').getBoundingClientRect().width }; })()`,
-        returnByValue: true
-      });
-      const m = result.value;
-      assert.notEqual(m.display, "none", `${width}px: un iPad ancho no debe perder la guía`);
-      assert.ok(m.left >= 0 && m.right <= width, `${width}px: guía fuera del viewport ${JSON.stringify(m)}`);
-      assert.ok(m.top >= 0 && (width >= 901 || m.bottom <= m.dockTop), `${width}px: guía pisa el dock ${JSON.stringify(m)}`);
-      assert.ok(m.pageWidth <= width, `${width}px: hay scroll horizontal`);
-      assert.ok(m.closeWidth >= 44, `${width}px: cierre difícil de tocar`);
+      for (const variant of ["iphone", "ipad", "ios-other", "android-native", "android-manual"]) {
+        const apple = variant === "iphone" || variant === "ipad" || variant === "ios-other";
+        const steps = apple ? `${variant === "ios-other" ? step("Abrí Safari", "Copiá la dirección de Cinerian y abrila en Safari.") : ""}${step("Tocá Compartir", "Desde el menú de Safari. También puede estar en la barra de direcciones.")}${step("Agregar a inicio", "Buscá esta opción en el menú. Puede decir «Agregar a pantalla de inicio».")}${step("Tocá Agregar", `¡Listo! Ya tenés Cinerian en tu ${variant === "ipad" ? "iPad" : "iPhone"}.`)}` : variant === "android-native" ? step("Agregala a tu inicio", "Tocá el botón de abajo para instalarla.") : `${step("Abrí el menú", "Buscá el menú de tu navegador.")}${step("Instalar app", "Elegí Instalar app o Agregar a pantalla principal. Si no aparece, probá desde Chrome.")}`;
+        const markup = `${shell}<aside class="install-guide" role="dialog" aria-modal="false"><button class="install-guide__close">×</button><div class="install-guide__heading"><img src="${new URL("../public/icon-192.png", import.meta.url).href}" width="44" height="44"><div><h2>Instalá Cinerian</h2><p class="install-guide__subtitle">Tu próxima película, a un toque</p></div></div><ol class="install-guide__steps">${steps}</ol><div class="install-guide__actions"><button class="install-guide__install">${variant === "android-native" ? "Instalar Cinerian" : "¡Entendido!"}</button><button class="install-guide__later">Ahora no</button></div></aside>`;
+        const { result } = await browser.send("Runtime.evaluate", {
+          expression: `(() => { document.querySelector('#root').innerHTML = ${JSON.stringify(markup)}; const guide = document.querySelector('.install-guide'); const dock = document.querySelector('.app-topbar .dock'); const r = guide.getBoundingClientRect(); const rows = [...guide.querySelectorAll('.install-guide__steps li')].map((li) => { const icon = li.querySelector('.install-guide__step-icon').getBoundingClientRect(); const copy = li.querySelector('.install-guide__step-copy').getBoundingClientRect(); const title = li.querySelector('strong').getBoundingClientRect(); const description = li.querySelector('.install-guide__step-copy span').getBoundingClientRect(); return { columns: getComputedStyle(li).gridTemplateColumns.split(' ').length, iconRight: icon.right, copyLeft: copy.left, titleBottom: title.bottom, descriptionTop: description.top, copyRight: copy.right }; }); const primary = guide.querySelector('.install-guide__install').getBoundingClientRect(); const secondary = guide.querySelector('.install-guide__later').getBoundingClientRect(); return { display: getComputedStyle(guide).display, left: r.left, right: r.right, top: r.top, bottom: r.bottom, dockTop: dock.getBoundingClientRect().top, pageWidth: document.documentElement.scrollWidth, closeWidth: guide.querySelector('.install-guide__close').getBoundingClientRect().width, rows, primaryWidth: primary.width, guideInnerWidth: guide.clientWidth - parseFloat(getComputedStyle(guide).paddingLeft) - parseFloat(getComputedStyle(guide).paddingRight), primaryBottom: primary.bottom, secondaryTop: secondary.top }; })()`,
+          returnByValue: true
+        });
+        const m = result.value;
+        assert.notEqual(m.display, "none", `${width}px/${variant}: un iPad ancho no debe perder la guía`);
+        assert.ok(m.left >= 0 && m.right <= width, `${width}px/${variant}: guía fuera del viewport ${JSON.stringify(m)}`);
+        assert.ok(m.top >= 0 && (width >= 901 || m.bottom <= m.dockTop), `${width}px/${variant}: guía pisa el dock ${JSON.stringify(m)}`);
+        assert.ok(m.pageWidth <= width, `${width}px/${variant}: hay scroll horizontal`);
+        assert.ok(m.closeWidth >= 44, `${width}px/${variant}: cierre difícil de tocar`);
+        assert.ok(Math.abs(m.primaryWidth - m.guideInnerWidth) <= 1, `${width}px/${variant}: acción principal no ocupa todo el ancho ${JSON.stringify(m)}`);
+        assert.ok(m.secondaryTop >= m.primaryBottom, `${width}px/${variant}: acciones superpuestas`);
+        for (const row of m.rows) {
+          assert.equal(row.columns, 2, `${width}px/${variant}: el paso no tiene dos columnas`);
+          assert.ok(row.iconRight < row.copyLeft && row.copyRight <= m.right, `${width}px/${variant}: icono y texto se superponen`);
+          assert.ok(row.titleBottom <= row.descriptionTop, `${width}px/${variant}: la descripción no está debajo del título`);
+        }
+        if (process.env.CINERIAN_PWA_SCREENSHOT_DIR && width < 901 && ["iphone", "android-native"].includes(variant)) {
+          const screenshot = await browser.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+          writeFileSync(join(process.env.CINERIAN_PWA_SCREENSHOT_DIR, `cinerian-install-${variant}-${width}.png`), Buffer.from(screenshot.data, "base64"));
+        }
+      }
     }
   } finally { browser.close(); }
 });

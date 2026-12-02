@@ -1505,7 +1505,7 @@ function hasCurrentTheatricalRelease(payload: Record<string, unknown>, hasStream
  * Cache por sesion, guardando la promesa: la Watchlist pide las plataformas de
  * cada titulo para filtrar y cada tarjeta las vuelve a pedir para mostrarlas.
  */
-const watchOptionsCache = new Map<string, Promise<WatchOptions>>();
+const watchOptionsCache = new Map<string, { at: number; promise: Promise<WatchOptions> }>();
 
 export function getWatchOptionsFor(
   tmdbId: number,
@@ -1514,12 +1514,15 @@ export function getWatchOptionsFor(
 ): Promise<WatchOptions> {
   const cacheKey = `${mediaType}-${tmdbId}`;
   const cached = watchOptionsCache.get(cacheKey);
-  if (cached) {
-    return cached;
+  if (cached && Date.now() - cached.at < 6 * 60 * 60 * 1000) {
+    return cached.promise;
   }
 
   const pending = fetchWatchOptionsFor(tmdbId, mediaType, title);
-  watchOptionsCache.set(cacheKey, pending);
+  watchOptionsCache.set(cacheKey, { at: Date.now(), promise: pending });
+  pending.catch(() => {
+    if (watchOptionsCache.get(cacheKey)?.promise === pending) watchOptionsCache.delete(cacheKey);
+  });
   return pending;
 }
 
@@ -1621,7 +1624,7 @@ export type TitleAvailability = {
   Cache module-level de getTitleAvailability. La funcion se llama varias veces
   por titulo. Los fallos transitorios no se cachean para permitir reintentos.
 */
-const titleAvailabilityCache = new Map<string, Promise<TitleAvailability | null>>();
+const titleAvailabilityCache = new Map<string, { at: number; promise: Promise<TitleAvailability | null> }>();
 
 function titleAvailabilityCacheKey(tmdbId: number, mediaType: MediaType) {
   return `${mediaType}:${tmdbId}`;
@@ -1637,15 +1640,17 @@ export async function getTitleAvailability(
 ): Promise<TitleAvailability | null> {
   const cacheKey = titleAvailabilityCacheKey(tmdbId, mediaType);
   const cached = titleAvailabilityCache.get(cacheKey);
-  if (cached) {
-    return cached;
+  if (cached && Date.now() - cached.at < 6 * 60 * 60 * 1000) {
+    return cached.promise;
   }
 
   const promise = getTitleAvailabilityUncached(tmdbId, mediaType);
-  titleAvailabilityCache.set(cacheKey, promise);
+  titleAvailabilityCache.set(cacheKey, { at: Date.now(), promise });
   // Si la promesa resulta en un error no-recovery, limpiarla para que el
   // proximo intento pueda reintentar.
-  promise.catch(() => titleAvailabilityCache.delete(cacheKey));
+  promise.catch(() => {
+    if (titleAvailabilityCache.get(cacheKey)?.promise === promise) titleAvailabilityCache.delete(cacheKey);
+  });
   return promise;
 }
 
@@ -1681,8 +1686,16 @@ async function getTitleAvailabilityUncached(
         .filter((id) => Number.isFinite(id))
     : [];
 
+  const normalizedItem = normalizeItem({ ...payload, media_type: mediaType });
+  const watchCacheKey = `${mediaType}-${tmdbId}`;
+  if (payload["watch/providers"] && (!watchOptionsCache.has(watchCacheKey) ||
+      Date.now() - watchOptionsCache.get(watchCacheKey)!.at >= 6 * 60 * 60 * 1000)) {
+    watchOptionsCache.set(watchCacheKey, { at: Date.now(),
+      promise: Promise.resolve(getWatchOptions(payload["watch/providers"] as Record<string, unknown>, normalizedItem.title)) });
+  }
+
   return {
-    item: normalizeItem({ ...payload, media_type: mediaType }),
+    item: normalizedItem,
     providerIds,
     seriesType: typeof payload.type === "string" ? payload.type : null,
     genreIds: Array.isArray(payload.genres)
@@ -1818,6 +1831,7 @@ export async function getTitleDetails(tmdbId: number, mediaType: MediaType): Pro
   const providersPayload = providersResponse.ok ? ((await providersResponse.json()) as Record<string, unknown>) : {};
   const item = normalizeItem({ ...payload, media_type: mediaType });
   const watchOptions = getWatchOptions(providersPayload, item.title);
+  if (providersResponse.ok) watchOptionsCache.set(`${mediaType}-${tmdbId}`, { at: Date.now(), promise: Promise.resolve(watchOptions) });
   let standardCast =
     (payload.credits as { cast?: Array<Record<string, unknown>> } | undefined)?.cast ?? [];
   if (mediaType === "movie" && !standardCast.length) {

@@ -39,6 +39,14 @@ test("buscar y sus resultados siguen montados al visitar un perfil y volver", ()
   assert.equal(afterReturn, before);
 });
 
+test("al iniciar se monta solo la vista restaurada, no Inbox, Inicio ni Mi cuenta", () => {
+  const pending = render("recommendations", false, { deferInactive: true, ready: false });
+  assert.doesNotMatch(pending, /data-panel=/);
+  const ready = render("recommendations", false, { deferInactive: true, ready: true });
+  assert.match(ready, /data-panel="recommendations"/);
+  assert.doesNotMatch(ready, /data-panel="feed"|data-panel="inbox"|data-panel="user"|data-panel="mutual"/);
+});
+
 test("filtros y posición del mazo permanecen en el árbol al cambiar de vista y abrir perfiles", () => {
   const searching = render("recommendations", false);
   const visiting = render("recommendations", true);

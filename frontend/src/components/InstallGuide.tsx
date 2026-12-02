@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { trackProductEvent } from "../lib/analytics";
 import { ACTIVITY_TIMEOUT_MS } from "../lib/analyticsSession";
 import { getPwaInstallState, getServerPwaInstallState, promptPwaInstall, subscribePwaInstall } from "../lib/pwaInstall";
-import { INSTALL_GUIDE_SNOOZE_MS, mobileInstallPlatform, notificationOfferDismissalKey, readInstallGuideDismissal, shouldOfferInstallGuide, shouldOfferNotificationOffer, snoozeInstallGuide } from "../lib/pwaGuide";
+import { INSTALL_GUIDE_SNOOZE_MS, dismissForSession, installGuideSessionDismissalKey, mobileInstallPlatform, notificationOfferDismissalKey, notificationOfferSessionDismissalKey, readInstallGuideDismissal, readSessionDismissal, shouldOfferInstallGuide, shouldOfferNotificationOffer, snoozeInstallGuide } from "../lib/pwaGuide";
 import { useNotificationConnection } from "./useNotificationConnection";
 
 type InstallGuideProps = { userId: string; ready: boolean; blocked: boolean };
@@ -13,12 +13,39 @@ function isEditing() {
     active instanceof HTMLSelectElement || active instanceof HTMLElement && active.isContentEditable;
 }
 
+type InstallStepProps = {
+  icon: "safari" | "share" | "add" | "done" | "menu";
+  title: string;
+  description: string;
+};
+
+function InstallStep({ icon, title, description }: InstallStepProps) {
+  const paths = {
+    safari: <><circle cx="12" cy="12" r="8.5" /><path d="m9 15 5-6-2 5-3 1Z" /></>,
+    share: <path d="M12 16V3m0 0L8 7m4-4 4 4M5 12v8h14v-8" />,
+    add: <><rect x="5" y="4" width="14" height="16" rx="2" /><path d="M12 8v8m-4-4h8" /></>,
+    done: <path d="m5 12 4 4L19 6" />,
+    menu: <><circle cx="12" cy="5" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="12" cy="19" r="1" /></>
+  };
+  return <li>
+    <span className="install-guide__step-icon" aria-hidden="true"><svg viewBox="0 0 24 24">{paths[icon]}</svg></span>
+    <div className="install-guide__step-copy"><strong>{title}</strong><span>{description}</span></div>
+  </li>;
+}
+
 export function InstallGuide({ userId, ready, blocked }: InstallGuideProps) {
   const install = useSyncExternalStore(subscribePwaInstall, getPwaInstallState, getServerPwaInstallState);
   const [editing, setEditing] = useState(() => isEditing());
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== "hidden");
-  const [visible, setVisible] = useState(false);
-  const [shown, setShown] = useState(false);
+  const shownInstallRef = useRef(false);
+  const [dismissedThisSession, setDismissedThisSession] = useState(() => {
+    try { return readSessionDismissal(window.sessionStorage, installGuideSessionDismissalKey(userId)); }
+    catch { return false; }
+  });
+  const [notificationDismissedThisSession, setNotificationDismissedThisSession] = useState(() => {
+    try { return readSessionDismissal(window.sessionStorage, notificationOfferSessionDismissalKey(userId)); }
+    catch { return false; }
+  });
   const confirmedRef = useRef(false);
   const installedOpenedAtRef = useRef(0);
   const [dismissedUntil, setDismissedUntil] = useState(() => {
@@ -34,11 +61,12 @@ export function InstallGuide({ userId, ready, blocked }: InstallGuideProps) {
   const notifications = useNotificationConnection(userId, install.runningAsApp && ready && !interrupted && platform !== "other");
   const installEligible = shouldOfferInstallGuide({
     platform, runningAsApp: install.runningAsApp, installedThisSession: install.installedThisSession,
-    ready, blocked: interrupted, dismissedUntil, now: Date.now()
+    ready, blocked: interrupted || install.prompting, dismissedUntil, dismissedThisSession, now: Date.now()
   });
   const notificationEligible = shouldOfferNotificationOffer({
     platform, runningAsApp: install.runningAsApp, canActivate: notifications.canActivate,
-    ready, blocked: interrupted, dismissedUntil: notificationDismissedUntil, now: Date.now()
+    ready, blocked: interrupted, dismissedUntil: notificationDismissedUntil,
+    dismissedThisSession: notificationDismissedThisSession, now: Date.now()
   });
   const eligible = installEligible || notificationEligible;
 
@@ -56,18 +84,14 @@ export function InstallGuide({ userId, ready, blocked }: InstallGuideProps) {
   }, []);
 
   useEffect(() => {
-    if (!eligible || shown) return;
-    const timer = window.setTimeout(() => {
-      setVisible(true);
-      setShown(true);
-      if (installEligible) void trackProductEvent({ eventName: "install_prompt_shown", userId });
-    }, 1800);
-    return () => window.clearTimeout(timer);
-  }, [eligible, installEligible, shown, userId]);
+    setEditing(isEditing());
+  }, [ready, blocked]);
 
   useEffect(() => {
-    if (interrupted || install.installedThisSession || !eligible) setVisible(false);
-  }, [interrupted, install.installedThisSession, eligible]);
+    if (!installEligible || shownInstallRef.current) return;
+    shownInstallRef.current = true;
+    void trackProductEvent({ eventName: "install_prompt_shown", userId });
+  }, [installEligible, userId]);
 
   useEffect(() => {
     if (!install.installedThisSession || !pageVisible || confirmedRef.current) return;
@@ -82,7 +106,6 @@ export function InstallGuide({ userId, ready, blocked }: InstallGuideProps) {
   }, [install.runningAsApp, pageVisible, userId]);
 
   function dismiss(snooze: boolean) {
-    setVisible(false);
     if (snooze) {
       if (notificationEligible) {
         const until = Date.now() + INSTALL_GUIDE_SNOOZE_MS;
@@ -93,6 +116,14 @@ export function InstallGuide({ userId, ready, blocked }: InstallGuideProps) {
         try { setDismissedUntil(snoozeInstallGuide(window.localStorage, userId, Date.now())); }
         catch { setDismissedUntil(Date.now() + INSTALL_GUIDE_SNOOZE_MS); }
       }
+    } else if (notificationEligible) {
+      try { dismissForSession(window.sessionStorage, notificationOfferSessionDismissalKey(userId)); }
+      catch { /* La sesión actual sigue cerrada. */ }
+      setNotificationDismissedThisSession(true);
+    } else {
+      try { dismissForSession(window.sessionStorage, installGuideSessionDismissalKey(userId)); }
+      catch { /* La sesión actual sigue cerrada. */ }
+      setDismissedThisSession(true);
     }
     if (installEligible) void trackProductEvent({ eventName: "install_dismissed", userId, metadata: { reason: snooze ? "later" : "close" } });
   }
@@ -101,10 +132,14 @@ export function InstallGuide({ userId, ready, blocked }: InstallGuideProps) {
     const attempt = promptPwaInstall();
     void trackProductEvent({ eventName: "install_started", userId });
     const outcome = await attempt;
-    if (outcome === "accepted") setVisible(false);
+    if (outcome === "accepted" || outcome === "dismissed") {
+      try { dismissForSession(window.sessionStorage, installGuideSessionDismissalKey(userId)); }
+      catch { /* La sesión actual sigue cerrada. */ }
+      setDismissedThisSession(true);
+    }
   }
 
-  if (!visible || !eligible) return null;
+  if (!eligible) return null;
   if (notificationEligible) return (
     <aside className="install-guide" role="dialog" aria-modal="false" aria-labelledby="notification-offer-title">
       <button type="button" className="install-guide__close" onClick={() => dismiss(false)} aria-label="Cerrar invitación a notificaciones">×</button>
@@ -123,31 +158,33 @@ export function InstallGuide({ userId, ready, blocked }: InstallGuideProps) {
     </aside>
   );
   const isApple = platform === "ios-safari" || platform === "ios-other";
+  const isIpad = /iPad/i.test(navigator.userAgent) || /Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
   return (
-    <aside className="install-guide" role="dialog" aria-modal="false" aria-labelledby="install-guide-title" aria-describedby="install-guide-benefits">
+    <aside className="install-guide" role="dialog" aria-modal="false" aria-labelledby="install-guide-title">
       <button type="button" className="install-guide__close" onClick={() => dismiss(false)} aria-label="Cerrar guía de instalación">×</button>
       <div className="install-guide__heading">
-        <img src="/icon-192.png?v=4" alt="" width="50" height="50" />
-        <div><span className="install-guide__eyebrow">Cinerian en tu teléfono</span><h2 id="install-guide-title">¡Llevá Cinerian con vos!</h2></div>
+        <img src="/icon-192.png?v=4" alt="" width="44" height="44" />
+        <div><h2 id="install-guide-title">Instalá Cinerian</h2><p className="install-guide__subtitle">Tu próxima película, a un toque</p></div>
       </div>
-      <p id="install-guide-benefits">Acceso directo · Se siente como una app · Avisos si los activás en Mi cuenta</p>
-      {isApple ? (
-        platform === "ios-safari" ? (
-          <ol className="install-guide__steps">
-            <li><span aria-hidden="true">1</span>Tocá <strong>Compartir</strong> <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m0 0L8 7m4-4 4 4M5 12v8h14v-8" /></svg></li>
-            <li><span aria-hidden="true">2</span>Elegí <strong>Agregar a inicio</strong> (o “Agregar a pantalla de inicio”).</li>
-            <li><span aria-hidden="true">3</span>Tocá <strong>Agregar</strong> y abrí Cinerian desde su icono.</li>
-          </ol>
-        ) : <p className="install-guide__instruction">Abrí Cinerian en <strong>Safari</strong>. Allí tocá Compartir, elegí “Agregar a inicio” y abrila desde el icono.</p>
-      ) : install.promptAvailable ? (
-        <p className="install-guide__instruction">Agregala a tu pantalla de inicio en un toque.</p>
-      ) : <p className="install-guide__instruction">Abrí el menú de tu navegador y buscá <strong>Instalar app</strong> o <strong>Agregar a pantalla principal</strong>. Si no aparece, probá desde Chrome.</p>}
+      <ol className="install-guide__steps">
+        {isApple ? <>
+          {platform === "ios-other" ? <InstallStep icon="safari" title="Abrí Safari" description="Copiá la dirección de Cinerian y abrila en Safari." /> : null}
+          <InstallStep icon="share" title="Tocá Compartir" description="Desde el menú de Safari. También puede estar en la barra de direcciones." />
+          <InstallStep icon="add" title="Agregar a inicio" description="Buscá esta opción en el menú. Puede decir «Agregar a pantalla de inicio»." />
+          <InstallStep icon="done" title="Tocá Agregar" description={`¡Listo! Ya tenés Cinerian en tu ${isIpad ? "iPad" : "iPhone"}.`} />
+        </> : install.promptAvailable ? (
+          <InstallStep icon="add" title="Agregala a tu inicio" description="Tocá el botón de abajo para instalarla." />
+        ) : <>
+          <InstallStep icon="menu" title="Abrí el menú" description="Buscá el menú de tu navegador." />
+          <InstallStep icon="add" title="Instalar app" description="Elegí Instalar app o Agregar a pantalla principal. Si no aparece, probá desde Chrome." />
+        </>}
+      </ol>
       <div className="install-guide__actions">
         {platform === "android" && install.promptAvailable ? (
           <button type="button" className="install-guide__install" disabled={install.prompting} onClick={() => void installApp()}>
             {install.prompting ? "Abriendo…" : "Instalar Cinerian"}
           </button>
-        ) : null}
+        ) : <button type="button" className="install-guide__install" onClick={() => dismiss(false)}>¡Entendido!</button>}
         <button type="button" className="install-guide__later" onClick={() => dismiss(true)}>Ahora no</button>
       </div>
     </aside>

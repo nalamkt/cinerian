@@ -7,6 +7,7 @@ export const DISCOVER_FILTERS_UPDATED_EVENT = "cinerian:discover-filters-updated
 
 const CONTENT_TYPES: DiscoverFilters["contentType"][] = ["all", "movie", "series", "mini"];
 const GENRE_IDS = new Set(DISCOVER_GENRES.map((genre) => genre.id));
+const pendingProfileFilters = new Map<string, Promise<DiscoverFilters>>();
 
 function extraFiltersKey(userId: string) {
   return `cinerian:discover-extra-filters:v2:${userId}`;
@@ -26,6 +27,13 @@ function readCachedProfileFilters(userId: string): DiscoverFilters | null {
     if (!Array.isArray(record.providerIds) || !CONTENT_TYPES.includes(record.contentType as DiscoverFilters["contentType"])) return null;
     return normalize(record.providerIds, record.contentType);
   } catch { return null; }
+}
+
+/** Only a previously confirmed, account-scoped snapshot; never an unfiltered default. */
+export function readConfirmedCachedDiscoverFilters(userId: string): DiscoverFilters | null {
+  if (typeof window === "undefined") return null;
+  const profile = readCachedProfileFilters(userId);
+  return profile ? { ...profile, ...readExtraFilters(userId) } : null;
 }
 
 function cacheProfileFilters(userId: string, filters: DiscoverFilters) {
@@ -92,30 +100,28 @@ export async function fetchDiscoverFilters(userId: string): Promise<DiscoverFilt
     return { ...(cached ?? NO_FILTERS), ...extras };
   }
 
-  let data: { watch_providers: number[] | null; content_filter: string | null } | null;
-  let error: unknown;
-  try {
-    const response = await supabase
-      .from("profiles")
-      .select("watch_providers, content_filter")
-      .eq("id", userId)
-      .maybeSingle<{ watch_providers: number[] | null; content_filter: string | null }>();
-    data = response.data;
-    error = response.error;
-  } catch (caught) {
-    error = caught;
-    data = null;
+  let request = pendingProfileFilters.get(userId);
+  if (!request) {
+    request = (async () => {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("watch_providers, content_filter")
+        .eq("id", userId)
+        .maybeSingle<{ watch_providers: number[] | null; content_filter: string | null }>();
+      if (error) throw error;
+      return data ? normalize(data.watch_providers, data.content_filter) : NO_FILTERS;
+    })().finally(() => pendingProfileFilters.delete(userId));
+    pendingProfileFilters.set(userId, request);
   }
 
-  if (error) {
+  try {
+    const profileFilters = await request;
+    if (typeof window !== "undefined") cacheProfileFilters(userId, profileFilters);
+    return { ...profileFilters, ...extras };
+  } catch (error) {
     if (cached) return { ...cached, ...extras };
     throw error;
   }
-  if (!data) return { ...NO_FILTERS, ...extras };
-
-  const profileFilters = normalize(data.watch_providers, data.content_filter);
-  if (typeof window !== "undefined") cacheProfileFilters(userId, profileFilters);
-  return { ...profileFilters, ...extras };
 }
 
 export async function saveDiscoverFilters(userId: string, filters: DiscoverFilters) {

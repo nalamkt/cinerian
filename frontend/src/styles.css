@@ -3943,30 +3943,49 @@ textarea {
   align-self: stretch;
   min-height: 0;
   display: grid;
-  place-items: center;
-  padding: 24px;
-  /* El loading comparte el canvas de Descubri: solo cambia el contenido. */
-  background: transparent;
-}
-
-.discover-loading-gate__card {
-  display: grid;
+  align-content: center;
   justify-items: center;
-  gap: 12px;
-  width: min(100%, 360px);
+  gap: 18px;
+  padding: 18px;
 }
 
-.discover-loading-gate__card .section-eyebrow {
-  margin: 0;
+.discover-loading-gate__skeleton {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(18px, 3vw, 40px);
+  width: min(100%, 1120px);
 }
 
-.discover-loading-gate .loading-state {
+.discover-loading-gate__media {
   width: 100%;
-  min-height: auto;
-  padding: 22px 24px;
-  border-style: solid;
-  background: rgba(252, 195, 95, 0.06);
-  box-shadow: 0 24px 72px rgba(0, 0, 0, 0.32);
+  aspect-ratio: 16 / 9;
+  border-radius: 18px;
+  background: rgba(252, 195, 95, 0.1);
+}
+
+.discover-loading-gate__info {
+  display: grid;
+  gap: 15px;
+  padding-top: 12px;
+}
+
+.discover-loading-gate__line {
+  display: block;
+  width: 100%;
+  height: 14px;
+  border-radius: 999px;
+  background: rgba(252, 195, 95, 0.1);
+}
+
+.discover-loading-gate__line--title { width: 78%; height: 32px; }
+.discover-loading-gate__line--facts { width: 64%; }
+.discover-loading-gate__line--short { width: 42%; }
+.discover-loading-gate__status { margin: 0; color: var(--muted); font-size: 0.85rem; }
+
+@media (max-width: 780px) {
+  .discover-loading-gate__skeleton { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .discover-loading-gate__info { padding-top: 0; }
 }
 
 .discover-empty-state {
@@ -6360,18 +6379,24 @@ textarea {
   cursor: pointer;
 }
 .install-guide__heading { display: flex; align-items: center; gap: 12px; padding-right: 30px; }
+.install-guide__heading > div { min-width: 0; }
 .install-guide__heading img { flex: none; border-radius: 12px; }
 .install-guide__eyebrow { color: var(--accent); font-size: 0.72rem; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; }
-.install-guide h2 { margin: 2px 0 0; font-family: var(--font-display); font-size: clamp(1.2rem, 5vw, 1.55rem); line-height: 1.2; }
+.install-guide h2 { margin: 0; font-family: var(--font-display); font-size: clamp(1.2rem, 5vw, 1.55rem); line-height: 1.2; }
 .install-guide p { margin: 12px 0; color: var(--muted-strong); font-size: 0.88rem; line-height: 1.4; }
-.install-guide__steps { display: grid; gap: 9px; margin: 13px 0; padding: 0; list-style: none; }
-.install-guide__steps li { display: flex; align-items: center; gap: 8px; font-size: 0.89rem; line-height: 1.35; }
-.install-guide__steps li > span { display: grid; flex: none; place-items: center; width: 25px; height: 25px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 0.75rem; font-weight: 800; }
-.install-guide__steps svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; }
-.install-guide__actions { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
-.install-guide__actions button { min-height: 44px; padding: 9px 15px; border-radius: 999px; font: inherit; font-size: 0.88rem; font-weight: 800; cursor: pointer; }
+.install-guide .install-guide__subtitle { margin: 3px 0 0; font-size: 0.82rem; }
+.install-guide__steps { display: grid; gap: 12px; margin: 18px 0; padding: 0; list-style: none; }
+.install-guide__steps li { display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: start; gap: 11px; }
+.install-guide__step-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--accent-soft); color: var(--accent); }
+.install-guide__steps svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.install-guide__step-copy { min-width: 0; line-height: 1.35; }
+.install-guide__step-copy strong, .install-guide__step-copy span { display: block; }
+.install-guide__step-copy strong { font-size: 0.92rem; }
+.install-guide__step-copy span { margin-top: 2px; color: var(--muted-strong); font-size: 0.83rem; }
+.install-guide__actions { display: grid; gap: 4px; margin-top: 16px; }
+.install-guide__actions button { width: 100%; min-height: 44px; padding: 9px 15px; border-radius: 999px; font: inherit; font-size: 0.88rem; font-weight: 800; cursor: pointer; }
 .install-guide__install { border: 1px solid var(--accent); background: var(--accent); color: var(--bg); }
-.install-guide__later { border: 1px solid var(--panel-edge-strong); background: transparent; color: var(--text); }
+.install-guide__later { border: 0; background: transparent; color: var(--muted-strong); }
 .install-guide button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 @media (min-width: 901px) { .install-guide { bottom: max(20px, env(safe-area-inset-bottom, 0px)); } }

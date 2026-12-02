@@ -15,7 +15,7 @@ export function shouldFetchMoreTrailerPages(input: {
   failed: boolean;
 }) {
   return input.scanComplete && !input.failed && input.page < input.maxPages &&
-    (!input.hasCurrent || input.unexploredCount < 3);
+    (!input.hasCurrent || input.unexploredCount < 8);
 }
 
 export function trailerEmptyPhase(input: {

@@ -108,7 +108,9 @@ test("swipe vertical en los bordes horizontales usa el cursor existente sin reac
 
 test("cambiar entre video y backdrop conserva la sesion inmersiva y la salida", () => {
   assert.match(panel, /keepImmersive=\{horizontalSession\}/);
-  assert.match(panel, /!trailerDetailsReady && !horizontalSession/);
+  assert.match(panel, /trailerUrl=\{shownTrailerDetails\?\.trailerUrl \?\? null\}/);
+  assert.match(panel, /active=\{canPlayTrailer && trailerDetailsReady\}/);
+  assert.doesNotMatch(panel, /Preparando este título/);
   assert.match(source, /presentationMode === "immersive" \|\| \(keepImmersive && presentationMode !== "native"\)/);
   assert.match(source, /if \(nativeOwnedRef\.current\) leavePresentation\(false\)/);
   assert.match(panel, /if \(!active\) setHorizontalSession\(false\)/);

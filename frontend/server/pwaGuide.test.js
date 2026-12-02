@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  INSTALL_GUIDE_SNOOZE_MS, installGuideDismissalKey, mobileInstallPlatform,
-  notificationOfferDismissalKey, readInstallGuideDismissal, shouldOfferInstallGuide,
+  INSTALL_GUIDE_SNOOZE_MS, dismissForSession, installGuideDismissalKey, installGuideSessionDismissalKey, mobileInstallPlatform,
+  notificationOfferDismissalKey, notificationOfferSessionDismissalKey, readInstallGuideDismissal, readSessionDismissal, shouldOfferInstallGuide,
   shouldOfferNotificationOffer, snoozeInstallGuide
 } from "../src/lib/pwaGuide.ts";
 
@@ -42,6 +42,32 @@ test("Ahora no dura siete días y se guarda por cuenta", () => {
     installedThisSession: false, ready: true, blocked: false, dismissedUntil: until, now: until }), true);
 });
 
+test("Entendido y X cierran solo esta sesión y solo para la cuenta actual", () => {
+  const entries = new Map();
+  const storage = { getItem: (key) => entries.get(key) ?? null, setItem: (key, value) => entries.set(key, value) };
+  const key = installGuideSessionDismissalKey("user-a");
+  const base = { platform: "ios-safari", runningAsApp: false, installedThisSession: false,
+    ready: true, blocked: false, dismissedUntil: 0, dismissedThisSession: false, now: 100 };
+  assert.equal(shouldOfferInstallGuide(base), true);
+  dismissForSession(storage, key);
+  assert.equal(readSessionDismissal(storage, key), true);
+  assert.equal(readSessionDismissal(storage, installGuideSessionDismissalKey("user-b")), false);
+  assert.equal(readSessionDismissal(storage, notificationOfferSessionDismissalKey("user-a")), false);
+  assert.equal(shouldOfferInstallGuide({ ...base, dismissedThisSession: readSessionDismissal(storage, key) }), false);
+  assert.equal(shouldOfferInstallGuide({ ...base, blocked: true }), false);
+  assert.equal(shouldOfferInstallGuide(base), true);
+  assert.equal(shouldOfferInstallGuide({ ...base, runningAsApp: true }), false);
+});
+
+test("la guía responde al quedar elegible sin temporizador ni estado mostrado irreversible", () => {
+  const guide = source("../src/components/InstallGuide.tsx");
+  assert.doesNotMatch(guide, /setTimeout\(|\[shown, setShown\]/);
+  assert.match(guide, /if \(!eligible\) return null/);
+  assert.match(guide, /window\.sessionStorage/);
+  assert.match(guide, /install\.prompting/);
+  assert.doesNotMatch(guide, /outcome === "accepted"[\s\S]{0,160}install_confirmed/);
+});
+
 test("el aviso de notificaciones requiere app instalada y dispositivo activable", () => {
   const base = { platform: "ios-safari", runningAsApp: true, canActivate: true,
     ready: true, blocked: false, dismissedUntil: 0, now: 100 };
@@ -68,6 +94,20 @@ test("solo Android con oportunidad real muestra la acción nativa; iOS no pide p
   assert.match(app, /onboardingCheckedUserId === session\.user\.id/);
   assert.match(app, /playingTrailerIdsRef\.current\.size > 0/);
   assert.match(player, /cinerian:trailer-playback/);
+});
+
+test("Entendido solo cierra la guía y el aviso conserva las variantes de instalación", () => {
+  const guide = source("../src/components/InstallGuide.tsx");
+  assert.match(guide, /Instalá Cinerian/);
+  assert.match(guide, /Tu próxima película, a un toque/);
+  assert.match(guide, /¡Entendido!<\/button>/);
+  assert.match(guide, /className="install-guide__install" onClick=\{\(\) => dismiss\(false\)\}/);
+  assert.match(guide, /install\.installedThisSession[^\n]*confirmedRef\.current/);
+  assert.match(guide, /plataforma === "ios-other"|platform === "ios-other"/);
+  assert.match(guide, /barra de direcciones/);
+  assert.match(guide, /isIpad \? "iPad" : "iPhone"/);
+  assert.match(guide, /platform === "android" && install\.promptAvailable/);
+  assert.doesNotMatch(guide, /install-guide-benefits|Acceso directo ·/);
 });
 
 test("registra evidencia real de instalación y deja analítica pendiente de migración", () => {

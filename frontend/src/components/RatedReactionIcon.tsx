@@ -18,7 +18,7 @@ export function RatedReactionIcon({ reaction }: { reaction?: RatedReaction | nul
   if (!reaction) {
     return (
       <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+        <path d="M2 12c2.5-4 5.8-6 10-6s7.5 2 10 6c-2.5 4-5.8 6-10 6S4.5 16 2 12Z" />
         <circle cx="12" cy="12" r="2.5" />
       </svg>
     );

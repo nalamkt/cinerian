@@ -18,10 +18,11 @@ export function shouldOfferInstallGuide(input: {
   ready: boolean;
   blocked: boolean;
   dismissedUntil: number;
+  dismissedThisSession?: boolean;
   now: number;
 }) {
   return input.platform !== "other" && !input.runningAsApp && !input.installedThisSession &&
-    input.ready && !input.blocked && input.dismissedUntil <= input.now;
+    input.ready && !input.blocked && !input.dismissedThisSession && input.dismissedUntil <= input.now;
 }
 
 export function shouldOfferNotificationOffer(input: {
@@ -31,10 +32,29 @@ export function shouldOfferNotificationOffer(input: {
   ready: boolean;
   blocked: boolean;
   dismissedUntil: number;
+  dismissedThisSession?: boolean;
   now: number;
 }) {
   return input.platform !== "other" && input.runningAsApp && input.canActivate &&
-    input.ready && !input.blocked && input.dismissedUntil <= input.now;
+    input.ready && !input.blocked && !input.dismissedThisSession && input.dismissedUntil <= input.now;
+}
+
+export function installGuideSessionDismissalKey(userId: string) {
+  return `cinerian:install-guide:session-dismissed:${userId}`;
+}
+
+export function notificationOfferSessionDismissalKey(userId: string) {
+  return `cinerian:notification-offer:session-dismissed:${userId}`;
+}
+
+export function readSessionDismissal(storage: Pick<Storage, "getItem">, key: string) {
+  try { return storage.getItem(key) === "1"; }
+  catch { return false; }
+}
+
+export function dismissForSession(storage: Pick<Storage, "setItem">, key: string) {
+  try { storage.setItem(key, "1"); }
+  catch { /* El cierre sigue vigente en esta página. */ }
 }
 
 export function installGuideDismissalKey(userId: string) {

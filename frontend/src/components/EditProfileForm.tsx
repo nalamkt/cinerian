@@ -8,6 +8,7 @@ import {
   updateProfile
 } from "../lib/auth";
 import { commitAvatarChange, drawAvatarCrop, exportAvatarCrop, removeOwnedAvatar, uploadAvatar, validateAvatarFile } from "../lib/avatarUpload";
+import { clearDiscoveryQueues } from "../lib/discoveryQueue";
 import { NotificationPreferences } from "./NotificationPreferences";
 
 type EditProfileFormProps = {
@@ -404,7 +405,7 @@ export function EditProfileForm({ profile, onCancel, onSaved, focusNotifications
 
       {/* En mobile el dock no muestra "Salir", asi que esta es la unica salida. */}
       <div className="profile-editor__signout">
-        <button type="button" onClick={() => void signOut()} disabled={isSaving}>
+        <button type="button" onClick={() => void signOut().then(() => clearDiscoveryQueues(profile.id))} disabled={isSaving}>
           Cerrar sesión
         </button>
       </div>

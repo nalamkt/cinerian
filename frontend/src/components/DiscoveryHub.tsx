@@ -1,6 +1,9 @@
+import { lazy, Suspense, useEffect, useState } from "react";
 import { DiscoverySurface } from "./DiscoverySurface";
 import { RecommendationPanel } from "./RecommendationPanel";
-import { SearchPanel } from "./SearchPanel";
+import type { DiscoverFilters } from "../lib/tmdb";
+
+const SearchPanel = lazy(() => import("./SearchPanel").then((module) => ({ default: module.SearchPanel })));
 
 type DiscoveryHubProps = {
   userId: string;
@@ -14,14 +17,21 @@ type DiscoveryHubProps = {
   isGlobalSearchOpen: boolean;
   onCloseSearch: () => void;
   onOpenUserProfile: (profile: { userId: string; username?: string }) => void;
+  onInitialTitleReady?: (userId: string) => void;
+  onFiltersReady?: (userId: string, filters: DiscoverFilters) => void;
 };
 
-export function DiscoveryHub({ userId, canSearch, canDiscover, active, query, onQueryChange, isBrowsing, onToggleBrowse, isGlobalSearchOpen, onCloseSearch, onOpenUserProfile }: DiscoveryHubProps) {
+export function DiscoveryHub({ userId, canSearch, canDiscover, active, query, onQueryChange, isBrowsing, onToggleBrowse, isGlobalSearchOpen, onCloseSearch, onOpenUserProfile, onInitialTitleReady, onFiltersReady }: DiscoveryHubProps) {
   const showingSearch = Boolean(query.trim()) || isBrowsing || isGlobalSearchOpen || !canDiscover;
+  const [hasOpenedSearch, setHasOpenedSearch] = useState(showingSearch);
+
+  useEffect(() => {
+    if (showingSearch) setHasOpenedSearch(true);
+  }, [showingSearch]);
 
   return (
     <DiscoverySurface
-      search={canSearch ? (
+      search={canSearch && (showingSearch || hasOpenedSearch) ? <Suspense fallback={null}>
         <SearchPanel
           userId={userId}
           query={query}
@@ -35,9 +45,9 @@ export function DiscoveryHub({ userId, canSearch, canDiscover, active, query, on
           showBrowseToggle={false}
           onOpenUserProfile={onOpenUserProfile}
         />
-      ) : null}
+      </Suspense> : null}
       deck={canDiscover ? (
-        <RecommendationPanel key={userId} userId={userId} active={active && !showingSearch} onOpenUserProfile={onOpenUserProfile} />
+        <RecommendationPanel key={userId} userId={userId} active={active && !showingSearch} onOpenUserProfile={onOpenUserProfile} onInitialTitleReady={onInitialTitleReady} onFiltersReady={onFiltersReady} />
       ) : null}
       showDeck={!showingSearch}
     />

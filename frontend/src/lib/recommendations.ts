@@ -6,7 +6,6 @@ import {
 import { fetchFollowingUserIds } from "./follows";
 import {
   fetchRatedReactionsForUserIds,
-  fetchStoredReactions,
   fetchWatchlistReactionsForUserIds,
   type RatedReaction,
   type StoredReaction
@@ -21,6 +20,7 @@ import {
 import type { DiscoveryItem, MediaType } from "../types";
 import { compareByWeightedTmdbScore } from "./titleRanking";
 import { matchesOriginalLanguages } from "./originalLanguages";
+import { markDiscoveryStartup } from "./discoveryStartupTiming";
 
 const REACTION_WEIGHT: Record<RatedReaction, number> = {
   superliked: 6,
@@ -68,6 +68,30 @@ export type RankedRecommendation = {
   /** Quienes de tu circulo lo vieron. Vacio en los titulos de relleno. */
   watchers: Watcher[];
 };
+
+/** Refresh only visible social evidence for a prepared queue; never rebuild its ranking. */
+export async function fetchPreparedSocialSignals(
+  userId: string,
+  items: Array<{ id: number; mediaType: MediaType }>
+): Promise<Map<string, Watcher[]>> {
+  if (!items.length) return new Map();
+  const followingIds = await fetchFollowingUserIds(userId);
+  if (!followingIds.length) return new Map();
+  const wanted = new Set(items.map((item) => candidateKey(item.mediaType, item.id)));
+  const ratings = (await fetchRatedReactionsForUserIds(followingIds, [...new Set(items.map((item) => item.id))]))
+    .filter((reaction) => wanted.has(candidateKey(reaction.mediaType, reaction.tmdbId)));
+  if (!ratings.length) return new Map();
+  const profiles = await fetchProfileSummaries([...new Set(ratings.map((rating) => rating.userId))]);
+  const byId = new Map(profiles.map((profile) => [profile.id, profile]));
+  const byTitle = new Map<string, Watcher[]>();
+  for (const rating of ratings) {
+    const profile = byId.get(rating.userId);
+    if (!profile) continue;
+    const key = candidateKey(rating.mediaType, rating.tmdbId);
+    byTitle.set(key, [...(byTitle.get(key) ?? []), { ...profile, reaction: rating.reaction }]);
+  }
+  return byTitle;
+}
 
 /**
  * Decide si un titulo pasa los filtros, contra sus proveedores REALES en AR.
@@ -139,9 +163,7 @@ function normalizeGenreLabel(value: string) {
  * suficientes datos no hay bonus de genero, que es lo correcto -- el ranking
  * social sigue funcionando igual.
  */
-async function buildOwnGenreAffinity(userId: string): Promise<Set<string>> {
-  const ownReactions = await fetchStoredReactions(userId);
-
+async function buildOwnGenreAffinity(ownReactions: StoredReaction[]): Promise<Set<string>> {
   const ownLiked = ownReactions
     .filter((reaction) => reaction.reaction === "liked" || reaction.reaction === "superliked")
     .slice(0, OWN_GENRE_SAMPLE_LIMIT);
@@ -177,6 +199,7 @@ async function buildOwnGenreAffinity(userId: string): Promise<Set<string>> {
  * Descubri quedaria vacio aunque TMDB tenga miles de paginas mas.
  */
 const MAX_BACKFILL_PAGES = 8;
+const BACKFILL_PAGE_CONCURRENCY = 4;
 
 /**
  * Cada "pagina" del mazo escanea MAX_BACKFILL_PAGES paginas reales de TMDB.
@@ -195,14 +218,15 @@ async function collectFillerTitles(
   needed: number,
   excludedKeys: Set<string>,
   filters: DiscoverFilters,
-  alreadyPicked: Set<string> = new Set()
+  alreadyPicked: Set<string> = new Set(),
+  onVerifiedPartial?: (items: DiscoveryItem[]) => void
 ): Promise<DiscoveryItem[]> {
   const picked: DiscoveryItem[] = [];
   const seen = new Set(alreadyPicked);
   const pages: PromiseSettledResult<DiscoveryItem[]>[] = [];
-  for (let offset = 0; offset < MAX_BACKFILL_PAGES; offset += 2) {
+  for (let offset = 0; offset < MAX_BACKFILL_PAGES; offset += BACKFILL_PAGE_CONCURRENCY) {
     pages.push(...await Promise.allSettled(
-      Array.from({ length: Math.min(2, MAX_BACKFILL_PAGES - offset) }, (_, index) =>
+      Array.from({ length: Math.min(BACKFILL_PAGE_CONCURRENCY, MAX_BACKFILL_PAGES - offset) }, (_, index) =>
         getRecommendationTitlesByPage(startPage + offset + index, filters)
       )
     ));
@@ -242,6 +266,7 @@ async function collectFillerTitles(
       if (result.status === "rejected") { verificationFailed = true; continue; }
       if (result.value && passesFilters(result.value, filters)) picked.push(result.value.item);
     }
+    if (picked.length) onVerifiedPartial?.(sortByTmdbScore(picked));
   }
 
   // Una lista de TMDB no demuestra disponibilidad ni idioma: nunca ofrecemos
@@ -612,7 +637,8 @@ export async function fetchSocialRecommendations(
   limit = 12,
   filters: DiscoverFilters = NO_FILTERS,
   knownReactions: StoredReaction[] = [],
-  loadedKeys: Iterable<string> = []
+  loadedKeys: Iterable<string> = [],
+  onVerifiedPartial?: (entries: RankedRecommendation[]) => void
 ): Promise<RankedRecommendation[]> {
   // Títulos que el mazo ya tiene ("movie-123"). Con ellos, la tanda nueva son
   // los siguientes que faltan en vez de cortar por posición: el reordenamiento
@@ -620,6 +646,7 @@ export async function fetchSocialRecommendations(
   const loaded = new Set(loadedKeys);
   const [followingResult] = await Promise.allSettled([fetchFollowingUserIds(userId)]);
   const followingIds = followingResult.status === "fulfilled" ? followingResult.value : [];
+  markDiscoveryStartup("following_ready");
 
   // El panel valida este snapshot antes de pedir el mazo. Consultarlo de nuevo
   // acá podía devolver una lectura vieja y pisar una reacción que ya se había
@@ -649,17 +676,15 @@ export async function fetchSocialRecommendations(
       catalogPageForDeckPage(page),
       limit,
       excludedKeys,
-      filters
+      filters,
+      new Set(),
+      (items) => onVerifiedPartial?.(items.map((item) => ({ item, rank: null, watchers: [] })))
     );
     return filler.map((item) => ({ item, rank: null, watchers: [] }));
   }
 
-  const [followedRatedResult, genreAffinityResult] = await Promise.allSettled([
-    fetchRatedReactionsForUserIds(followingIds),
-    buildOwnGenreAffinity(userId)
-  ]);
-  const followedRated = followedRatedResult.status === "fulfilled" ? followedRatedResult.value : [];
-  const genreAffinity = genreAffinityResult.status === "fulfilled" ? genreAffinityResult.value : new Set<string>();
+  const followedRated = await fetchRatedReactionsForUserIds(followingIds).catch(() => []);
+  markDiscoveryStartup("social_ready");
 
   // 1) Puntaje social, agrupando por titulo.
   const candidates = new Map<string, ScoredCandidate>();
@@ -704,6 +729,11 @@ export async function fetchSocialRecommendations(
       }
       return right.watcherIds.length - left.watcherIds.length;
     });
+  // No calculamos afinidad si no hay ranking social. Si la hay, sus fichas
+  // avanzan a la vez que la verificación de disponibilidad del ranking.
+  const genreAffinityTask = preliminary.length
+    ? buildOwnGenreAffinity(resolvedOwnReactions).catch(() => new Set<string>())
+    : Promise.resolve(new Set<string>());
 
   /*
     Paginacion del ranking: antes tomabamos un slice fijo del preliminary (12
@@ -746,13 +776,15 @@ export async function fetchSocialRecommendations(
       const candidate = batch[index];
       if (result.status !== "fulfilled" || !result.value || !passesFilters(result.value, filters)) continue;
       const { item } = result.value;
-        const genreBonus =
-          item.genres.filter((genre) => genreAffinity.has(normalizeGenreLabel(genre))).length *
-          GENRE_BONUS_WEIGHT;
-      filtered.push({ item, totalScore: socialScoreOf(candidate) + genreBonus, watcherIds: candidate.watcherIds });
+      filtered.push({ item, totalScore: socialScoreOf(candidate), watcherIds: candidate.watcherIds });
       if (!loaded.has(candidateKey(item.mediaType, item.id))) freshCount += 1;
     }
   }
+
+  const genreAffinity = await genreAffinityTask;
+  filtered.forEach((entry) => {
+    entry.totalScore += entry.item.genres.filter((genre) => genreAffinity.has(normalizeGenreLabel(genre))).length * GENRE_BONUS_WEIGHT;
+  });
 
   // El bonus de género se calculaba, pero la lista conservaba el orden social
   // preliminar. Reordenar acá le da un efecto real y acotado (0.4 por género
@@ -785,6 +817,14 @@ export async function fetchSocialRecommendations(
     .filter((entry) => !loaded.has(candidateKey(entry.item.mediaType, entry.item.id)))
     .slice(offset, offset + limit);
 
+  // El relleno no depende de los nombres de perfiles: lo iniciamos mientras
+  // se resuelven esos datos decorativos, solo cuando hacen falta títulos.
+  const seenKeys = new Set([...loaded, ...detailed.map((entry) => candidateKey(entry.item.mediaType, entry.item.id))]);
+  const fillerTask = detailed.length < limit
+    ? collectFillerTitles(catalogPageForDeckPage(page), limit - detailed.length, excludedKeys, filters, seenKeys)
+        .then((items) => ({ items, error: null }), (error: unknown) => ({ items: null, error }))
+    : null;
+
   // 4) Los perfiles de quienes vieron algo de esta pagina, en una sola consulta.
   const neededProfileIds = [
     ...new Set(detailed.flatMap((entry) => entry.watcherIds.map((watcher) => watcher.userId)))
@@ -810,6 +850,8 @@ export async function fetchSocialRecommendations(
       .sort((left, right) => REACTION_WEIGHT[right.reaction] - REACTION_WEIGHT[left.reaction])
   }));
 
+  if (ranked.length) onVerifiedPartial?.(ranked);
+
   if (ranked.length >= limit) {
     return ranked;
   }
@@ -820,10 +862,11 @@ export async function fetchSocialRecommendations(
   // decía "nadie de tu círculo la vio todavía" para películas que sí habían
   // marcado los amigos, cuando el título entraba por relleno (porque no
   // llegaba al ranking por poca señal, filtros, o cayó en otra página).
-  const seenKeys = new Set([...loaded, ...ranked.map((entry) => candidateKey(entry.item.mediaType, entry.item.id))]);
   let fillerItems: DiscoveryItem[];
   try {
-    fillerItems = await collectFillerTitles(catalogPageForDeckPage(page), limit - ranked.length, excludedKeys, filters, seenKeys);
+    const outcome = await fillerTask!;
+    if (outcome.error) throw outcome.error;
+    fillerItems = outcome.items ?? [];
   } catch (error) {
     if (ranked.length) return ranked;
     throw error;

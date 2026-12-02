@@ -12,6 +12,7 @@ import { createFeedPost, removeFeedEvent } from "../lib/feed";
 import { trackProductEvent } from "../lib/analytics";
 import {
   fetchStoredReactions,
+  fetchReactionsForQueuedTitles,
   getReactionSaveErrorMessage,
   REACTIONS_UPDATED_EVENT,
   saveStoredReaction,
@@ -22,26 +23,37 @@ import { DiscoverFiltersModal } from "./DiscoverFiltersModal";
 import {
   countActiveFilters,
   fetchDiscoverFilters,
+  readConfirmedCachedDiscoverFilters,
   saveDiscoverFilters
 } from "../lib/discoverFilters";
-import { fetchSocialRecommendations, type RankedRecommendation, type Watcher } from "../lib/recommendations";
+import { fetchPreparedSocialSignals, fetchSocialRecommendations, passesFilters, type RankedRecommendation, type Watcher } from "../lib/recommendations";
+import { markDiscoveryStartup, recordDiscoveryStartupMetric } from "../lib/discoveryStartupTiming";
+import {
+  DISCOVERY_CACHE_AGE, discoveryQueueSize, isFreshTimestamp, readPreparedDiscoveryQueue,
+  writePreparedDiscoveryQueue, saveDiscoveryQueueProgress, removeDiscoveryQueueItem,
+  type PreparedQueueInput
+} from "../lib/discoveryQueue";
+import { consumeWarmedDiscoveryQueue } from "../lib/discoveryWarmup";
 import { buildWatchedPostBody } from "../lib/reviews";
 import { canFinishTrailerJourney, completesTrailerSwipe, moveTrailerCursor, shouldFetchMoreTrailerPages, shouldOpenTrailerInfo, shouldPlayDiscoverTrailer, splitTrailerTitleForBadge, trailerDragOffset, trailerEmptyPhase, youtubeThumbnailUrl, remainingRanks, type DiscoverMode } from "../lib/discoverTrailer";
 import { advanceTrailerProgress, EMPTY_TRAILER_PROGRESS, parseTrailerProgress, serializeTrailerProgress, trailerProgressStorageKey, type TrailerProgress } from "../lib/trailerProgress";
 import { readTrailerSoundPreference, saveTrailerSoundPreference } from "../lib/trailerPlayback";
 import {
   getTitleDetails,
+  getTitleAvailability,
   getWatchOptionsFor,
   NO_FILTERS,
   type DiscoverFilters,
   type WatchOptions
 } from "../lib/tmdb";
-import type { DiscoveryItem, MediaDetails } from "../types";
+import type { DiscoveryItem, MediaDetails, MediaType } from "../types";
 
 type RecommendationPanelProps = {
   userId: string;
   active: boolean;
   onOpenUserProfile?: (profile: { userId: string; username?: string }) => void;
+  onInitialTitleReady?: (userId: string) => void;
+  onFiltersReady?: (userId: string, filters: DiscoverFilters) => void;
 };
 
 /**
@@ -75,7 +87,7 @@ const QUICK_RATE_CHOICES: QuickRateChoice[] = [
   { reaction: "liked", direction: "right", label: "Me gustó" }
 ];
 
-const recommendationPayloadCache = new Map<string, Promise<RecommendationPayload>>();
+const recommendationPayloadCache = new Map<string, { at: number; promise: Promise<RecommendationPayload> }>();
 
 function itemKey(item: Pick<DiscoveryItem, "id" | "mediaType">) {
   return `${item.mediaType}-${item.id}`;
@@ -100,59 +112,51 @@ function preloadImage(imageUrl: string) {
 }
 
 function preloadRecommendationArtwork(item: Pick<DiscoveryItem, "posterUrl" | "backdropUrl">) {
-  // En mobile se muestra el backdrop y en escritorio el póster. Precargamos
-  // ambos para que el cambio de tarjeta nunca mezcle datos nuevos con el arte
-  // del título anterior mientras Safari resuelve el nuevo src.
-  return Promise.all(
-    [item.posterUrl, item.backdropUrl]
-      .filter((imageUrl): imageUrl is string => Boolean(imageUrl && imageUrl !== "/images/base.png"))
-      .map(preloadImage)
-  ).then(() => undefined);
+  const visibleImage = isMobileDiscoverView() ? item.backdropUrl || item.posterUrl : item.posterUrl;
+  return visibleImage && visibleImage !== "/images/base.png" ? preloadImage(visibleImage) : Promise.resolve();
 }
 
-const titleDetailsCache = new Map<string, Promise<MediaDetails | null>>();
+const titleDetailsCache = new Map<string, { at: number; promise: Promise<MediaDetails | null> }>();
 
 // Solo la ficha (incluye el link del tráiler): el reproductor no espera a las plataformas.
 function loadTitleDetails(item: DiscoveryItem) {
   const key = itemKey(item);
   const cached = titleDetailsCache.get(key);
-  if (cached) return cached;
+  if (cached && Date.now() - cached.at < DISCOVERY_CACHE_AGE.details) return cached.promise;
   const request = getTitleDetails(item.id, item.mediaType)
     .then((details) => {
-      if (!details || details.trailerLookupComplete === false) titleDetailsCache.delete(key);
+      if ((!details || details.trailerLookupComplete === false) && titleDetailsCache.get(key)?.promise === request) titleDetailsCache.delete(key);
       return details;
     })
     .catch((error: unknown) => {
-      titleDetailsCache.delete(key);
+      if (titleDetailsCache.get(key)?.promise === request) titleDetailsCache.delete(key);
       throw error;
     });
-  titleDetailsCache.set(key, request);
+  titleDetailsCache.set(key, { at: Date.now(), promise: request });
   return request;
 }
 
 function loadRecommendationPayload(item: DiscoveryItem) {
   const key = itemKey(item);
   const cached = recommendationPayloadCache.get(key);
-  if (cached) {
-    return cached;
+  if (cached && Date.now() - cached.at < DISCOVERY_CACHE_AGE.watchOptions) {
+    return cached.promise;
   }
 
-  const request = Promise.all([
-    loadTitleDetails(item),
-    getWatchOptionsFor(item.id, item.mediaType, item.title)
-  ])
-    .then(([details, watchOptions]) => {
-      if (!details || details.trailerLookupComplete === false) recommendationPayloadCache.delete(key);
+  const request = loadTitleDetails(item)
+    .then(async (details) => {
+      const watchOptions = await getWatchOptionsFor(item.id, item.mediaType, item.title);
+      if ((!details || details.trailerLookupComplete === false) && recommendationPayloadCache.get(key)?.promise === request) recommendationPayloadCache.delete(key);
       return { details, watchOptions };
     })
     .catch(() => {
       // Una falla transitoria no merece dejar la ficha inutilizable durante
       // toda la sesion: el proximo intento vuelve a pedir sus datos.
-      recommendationPayloadCache.delete(key);
+      if (recommendationPayloadCache.get(key)?.promise === request) recommendationPayloadCache.delete(key);
       return { details: null, watchOptions: EMPTY_WATCH };
     });
 
-  recommendationPayloadCache.set(key, request);
+  recommendationPayloadCache.set(key, { at: Date.now(), promise: request });
   return request;
 }
 
@@ -249,23 +253,27 @@ function DiscoverCircleRank({ rank, inside, className = "" }: { rank: number | n
   </p>;
 }
 
-export function RecommendationPanel({ userId, active, onOpenUserProfile }: RecommendationPanelProps) {
+export function RecommendationPanel({ userId, active, onOpenUserProfile, onInitialTitleReady, onFiltersReady }: RecommendationPanelProps) {
   const { openMediaDetails, isMediaDetailsOpen } = useMediaDetails();
   // Arranca vacio a proposito: demoDiscovery es el respaldo para cuando faltan
   // las claves de TMDB, no un estado inicial. Usarlo como tal hacia que se
   // pintara Interstellar por un instante antes de llegar las recomendaciones.
-  const [filters, setFilters] = useState<DiscoverFilters>(NO_FILTERS);
+  const [filters, setFilters] = useState<DiscoverFilters>(() => readConfirmedCachedDiscoverFilters(userId) ?? NO_FILTERS);
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   const [isSavingFilters, setIsSavingFilters] = useState(false);
   const [areFiltersReady, setAreFiltersReady] = useState(false);
   const [entries, setEntries] = useState<RankedRecommendation[]>([]);
   const [entriesScope, setEntriesScope] = useState<string | null>(null);
+  const [cachedCurrent, setCachedCurrent] = useState<{ scope: string; key: string } | null>(null);
+  const [freshLoadedScope, setFreshLoadedScope] = useState<string | null>(null);
+  const [freshEntryKeys, setFreshEntryKeys] = useState<{ scope: string; keys: Set<string> } | null>(null);
   const [isLoadingDeck, setIsLoadingDeck] = useState(true);
   const [deckLoadError, setDeckLoadError] = useState(false);
   const [filtersLoadError, setFiltersLoadError] = useState(false);
   const [filtersReloadKey, setFiltersReloadKey] = useState(0);
   const [deckReloadKey, setDeckReloadKey] = useState(0);
   const [isInitialCardReady, setIsInitialCardReady] = useState(false);
+  const [initialTitleScope, setInitialTitleScope] = useState<string | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const discoverMode: DiscoverMode = "trailers";
   const [trailerSoundEnabled, setTrailerSoundEnabled] = useState(() => {
@@ -291,6 +299,9 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
   const [page, setPage] = useState(1);
   const [storedReactions, setStoredReactions] = useState<StoredReaction[]>([]);
   const [areReactionsReady, setAreReactionsReady] = useState(false);
+  const [verifiedQueueScope, setVerifiedQueueScope] = useState<string | null>(null);
+  const [cacheMissScope, setCacheMissScope] = useState<string | null>(null);
+  const reactionInitKeyRef = useRef<string | null>(null);
   const [reactionSyncError, setReactionSyncError] = useState(false);
   const [reactionReloadKey, setReactionReloadKey] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -340,8 +351,11 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
   const deckGenerationRef = useRef(0);
   const progressScope = trailerProgressStorageKey(userId, filters.contentType, filters.providerIds, filters.genreIds, filters.originalLanguages);
   const deckScope = `${progressScope}:${deckReloadKey}`;
+  const hasShownInitialTitle = initialTitleScope === deckScope;
   const hasCompatibleEntries = entriesScope?.startsWith(`${progressScope}:`) === true && entries.length > 0;
   const trailerProgress = progressState?.scope === progressScope ? progressState.progress : null;
+  const trailerProgressRef = useRef(trailerProgress);
+  trailerProgressRef.current = trailerProgress;
   const [sessionPassedKeys, setSessionPassedKeys] = useState<{ scope: string; keys: Set<string> } | null>(null);
 
   useEffect(() => {
@@ -366,17 +380,34 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
 
   useEffect(() => {
     let progress = EMPTY_TRAILER_PROGRESS;
-    try { progress = parseTrailerProgress(window.localStorage.getItem(progressScope)); }
+    let hasLocalProgress = false;
+    try {
+      const saved = window.localStorage.getItem(progressScope);
+      hasLocalProgress = saved !== null;
+      progress = parseTrailerProgress(saved);
+    }
     catch { /* Se puede explorar aunque el almacenamiento no este disponible. */ }
-    setProgressState({ scope: progressScope, progress });
-    // Foto de lo ya pasado al empezar: los puestos no se corren mientras navegás.
-    setSessionPassedKeys({ scope: progressScope, keys: new Set(progress.visitedKeys) });
-  }, [progressScope]);
+    if (hasLocalProgress) {
+      setProgressState({ scope: progressScope, progress });
+      setSessionPassedKeys({ scope: progressScope, keys: new Set(progress.visitedKeys) });
+      return;
+    }
+    setProgressState(null);
+    let mounted = true;
+    void readPreparedDiscoveryQueue(userId, progressScope).then((queue) => {
+      if (!mounted) return;
+      const restored = queue.progress ?? EMPTY_TRAILER_PROGRESS;
+      setProgressState({ scope: progressScope, progress: restored });
+      setSessionPassedKeys({ scope: progressScope, keys: new Set(restored.visitedKeys) });
+    });
+    return () => { mounted = false; };
+  }, [progressScope, userId]);
 
   function saveTrailerProgress(progress: TrailerProgress) {
     setProgressState({ scope: progressScope, progress });
     try { window.localStorage.setItem(progressScope, serializeTrailerProgress(progress)); }
     catch { /* La navegacion no depende de la persistencia local. */ }
+    void saveDiscoveryQueueProgress(userId, progressScope, progress);
   }
 
   useEffect(() => {
@@ -384,6 +415,37 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
     document.addEventListener("visibilitychange", updateVisibility);
     return () => document.removeEventListener("visibilitychange", updateVisibility);
   }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    let mounted = true;
+    let syncing = false;
+    const refresh = () => {
+      if (document.hidden || syncing) return;
+      syncing = true;
+      void Promise.allSettled([fetchDiscoverFilters(userId), fetchStoredReactions(userId)])
+        .then(([nextFilters, nextReactions]) => {
+          if (!mounted) return;
+          if (nextFilters.status === "fulfilled") setFilters((current) =>
+            JSON.stringify(current) === JSON.stringify(nextFilters.value) ? current : nextFilters.value);
+          if (nextReactions.status === "fulfilled") setStoredReactions(nextReactions.value);
+        })
+        .finally(() => { syncing = false; });
+    };
+    const onVisibility = () => { if (!document.hidden) refresh(); };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key?.includes(userId) && event.key.startsWith("cinerian:discover-")) refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      mounted = false;
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [active, userId]);
 
   const reactedKeys = useMemo(
     () => new Set(storedReactions.map((entry) => `${entry.mediaType}-${entry.tmdbId}`)),
@@ -424,8 +486,43 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
     : trailerProgress?.currentKey && !reactedKeys.has(trailerProgress.currentKey)
       ? eligibleTrailerItems.find((item) => itemKey(item) === trailerProgress.currentKey) ??
         (page >= MAX_DECK_PAGES && trailerScan.complete ? unexploredTrailerItems[0] ?? null : null)
-      : unexploredTrailerItems[0] ?? null;
+      : cachedCurrent?.scope === deckScope && !reactedKeys.has(cachedCurrent.key)
+        ? eligibleTrailerItems.find((item) => itemKey(item) === cachedCurrent.key) ?? unexploredTrailerItems[0] ?? null
+        : unexploredTrailerItems[0] ?? null;
   const trailerTitleParts = shownTrailerItem ? splitTrailerTitleForBadge(shownTrailerItem.title) : null;
+  useEffect(() => {
+    if (freshLoadedScope !== deckScope || entriesScope !== deckScope || !areFiltersReady || !areReactionsReady || isLoadingDeck || !active || !isDocumentVisible) return;
+    const visited = new Set(trailerProgress?.visitedKeys ?? []);
+    const queued = [shownTrailerItem, ...eligibleTrailerItems].filter(
+      (item): item is DiscoveryItem => Boolean(item && !reactedKeys.has(itemKey(item)) && !visited.has(itemKey(item)))
+    ).filter((item, index, all) => all.findIndex((candidate) => itemKey(candidate) === itemKey(item)) === index).slice(0, 10);
+    if (!queued.length) return;
+    let cancelled = false;
+    const generation = deckGenerationRef.current;
+    void (async () => {
+      const inputs: PreparedQueueInput[] = [];
+      const stored = await readPreparedDiscoveryQueue(userId, progressScope);
+      const available = new Map(stored.entries.map((entry) => [entry.key, entry]));
+      for (let index = 0; index < queued.length; index += 2) {
+        if (cancelled || generation !== deckGenerationRef.current || document.hidden) return;
+        const batch = await Promise.all(queued.slice(index, index + 2).map(async (item) => {
+          const old = available.get(itemKey(item));
+          const availability = old?.item && isFreshTimestamp(old.verifiedAt, DISCOVERY_CACHE_AGE.availability)
+            ? null : await getTitleAvailability(item.id, item.mediaType).catch(() => null);
+          return { item, availability };
+        }));
+        inputs.push(...batch.map(({ item, availability }) => ({
+          item, availability,
+          details: trailerPayloads[itemKey(item)]?.details ?? null,
+          watchOptions: trailerPayloads[itemKey(item)]?.watchOptions ?? null
+        })));
+      }
+      if (cancelled || generation !== deckGenerationRef.current) return;
+      const saved = await writePreparedDiscoveryQueue(userId, progressScope, inputs);
+      if (saved) markDiscoveryStartup("queue_refilled");
+    })();
+    return () => { cancelled = true; };
+  }, [freshLoadedScope, deckScope, entriesScope, areFiltersReady, areReactionsReady, isLoadingDeck, active, isDocumentVisible, trailerProgress, shownTrailerItem, eligibleTrailerItems, reactedKeys, userId, progressScope, trailerPayloads]);
   const isTrailerJourneyComplete = canFinishTrailerJourney({
     scanComplete: trailerScan.complete,
     page,
@@ -440,6 +537,8 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
     if (unexploredTrailerItems.some((item) => !historyKeys.has(itemKey(item)))) setIsTrailerEnd(false);
   }, [isTrailerEnd, trailerHistory, unexploredTrailerItems]);
   const badgeEntry = entries.find((entry) => shownTrailerItem && itemKey(entry.item) === itemKey(shownTrailerItem));
+  const cachedBadgePending = Boolean(badgeEntry && cachedCurrent?.scope === deckScope && cachedCurrent.key === itemKey(badgeEntry.item) &&
+    (freshEntryKeys?.scope !== deckScope || !freshEntryKeys.keys.has(cachedCurrent.key)));
   const displayRanks = useMemo(
     () => remainingRanks(
       entries,
@@ -458,6 +557,7 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
     if (!shownTrailerItem) return;
     let mounted = true;
     void preloadRecommendationArtwork(shownTrailerItem);
+    if (!hasShownInitialTitle) return () => { mounted = false; };
     const seen = new Set(trailerHistory.map(itemKey));
     seen.add(itemKey(shownTrailerItem));
     const upcoming = unexploredTrailerItems.find((item) => !seen.has(itemKey(item)));
@@ -468,7 +568,7 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
       });
     }
     return () => { mounted = false; };
-  }, [shownTrailerItem, trailerHistory, unexploredTrailerItems]);
+  }, [shownTrailerItem, trailerHistory, unexploredTrailerItems, hasShownInitialTitle]);
 
   useEffect(() => {
     if (!shownTrailerItem || trailerHistoryIndex !== null || !trailerProgress?.historyKeys.length) return;
@@ -519,7 +619,9 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
 
   useEffect(() => {
     let isMounted = true;
-    for (const item of [shownTrailerItem, upcomingTrailerItem, previousTrailerItem]) {
+    for (const item of hasShownInitialTitle
+      ? [shownTrailerItem, upcomingTrailerItem, previousTrailerItem]
+      : [shownTrailerItem]) {
       if (!item) continue;
       const key = itemKey(item);
       void loadTitleDetails(item)
@@ -534,7 +636,22 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
       });
     }
     return () => { isMounted = false; };
-  }, [shownTrailerItem, upcomingTrailerItem, previousTrailerItem]);
+  }, [shownTrailerItem, upcomingTrailerItem, previousTrailerItem, hasShownInitialTitle]);
+
+  useEffect(() => {
+    if (!hasShownInitialTitle || !active || !isDocumentVisible || !shownTrailerItem) return;
+    const prepared = [shownTrailerItem, ...unexploredTrailerItems]
+      .filter((item, index, all) => all.findIndex((candidate) => itemKey(candidate) === itemKey(item)) === index)
+      .slice(0, 3);
+    const third = prepared[2];
+    if (!third) return;
+    let mounted = true;
+    void loadRecommendationPayload(third).then((payload) => {
+      if (mounted) setTrailerPayloads((current) => current[itemKey(third)] === payload
+        ? current : { ...current, [itemKey(third)]: payload });
+    });
+    return () => { mounted = false; };
+  }, [hasShownInitialTitle, active, isDocumentVisible, shownTrailerItem, unexploredTrailerItems]);
 
   useEffect(() => {
     if (trailerTransitionTimerRef.current !== null) window.clearTimeout(trailerTransitionTimerRef.current);
@@ -625,6 +742,8 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
         if (isMounted) {
           setFilters(saved);
           setAreFiltersReady(true);
+          onFiltersReady?.(userId, saved);
+          markDiscoveryStartup("filters_ready");
         }
       })
       .catch(() => {
@@ -637,13 +756,15 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
   }, [userId, filtersReloadKey]);
 
   useEffect(() => {
-    if (!areFiltersReady || !areReactionsReady) {
+    if (!active || !isDocumentVisible || !areFiltersReady || progressState?.scope !== progressScope) {
       return;
     }
 
     const generation = ++deckGenerationRef.current;
+    markDiscoveryStartup("deck_requested");
     loadingPageRef.current = null;
     let isMounted = true;
+    let cachedEntries: RankedRecommendation[] = [];
     setIsLoadingDeck(true);
     setTrailerPageError(false);
     if (!hasCompatibleEntries) setIsInitialCardReady(false);
@@ -654,7 +775,84 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
       setCurrentIndex(0);
     }
 
+    const warmed = consumeWarmedDiscoveryQueue(userId, progressScope);
+    const queueRequest = warmed?.catch(async (error) => {
+      if (!areReactionsReady) throw error;
+      return { queue: await readPreparedDiscoveryQueue(userId, progressScope), reactions: [] };
+    });
+    const cacheTask = (queueRequest ?? readPreparedDiscoveryQueue(userId, progressScope).then(async (queue) => ({
+      queue,
+      reactions: !areReactionsReady && queue.entries.length
+        ? await fetchReactionsForQueuedTitles(userId, queue.entries.map((entry) => entry.key)) : []
+    }))).then(async ({ queue, reactions }) => {
+      if (!isMounted || generation !== deckGenerationRef.current) return 0;
+      markDiscoveryStartup("cache_read");
+      markDiscoveryStartup(queue.entries.length ? "cache_hit" : "cache_miss");
+      recordDiscoveryStartupMetric("prepared_count", queue.entries.filter((entry) => entry.item && entry.details).length);
+      void discoveryQueueSize(userId, progressScope).then((size) => recordDiscoveryStartupMetric("queue_bytes", size.bytes));
+      const excluded = new Set((areReactionsReady ? storedReactions : reactions).map((reaction) => `${reaction.mediaType}-${reaction.tmdbId}`));
+      const visited = new Set(trailerProgressRef.current?.visitedKeys ?? []);
+      const currentKey = trailerProgressRef.current?.currentKey;
+      const pending = queue.entries.filter((entry) => !excluded.has(entry.key) && !visited.has(entry.key));
+      if (currentKey && !pending.some((entry) => entry.key === currentKey)) return 0;
+      for (const candidate of pending) {
+        if (!isMounted || generation !== deckGenerationRef.current || document.hidden) return 0;
+        const key = candidate.key;
+        if (excluded.has(key) || visited.has(key)) continue;
+        markDiscoveryStartup("cached_candidate_check");
+        const [mediaType, id] = key.split("-") as [MediaType, string];
+        const availability = candidate.item && isFreshTimestamp(candidate.verifiedAt, DISCOVERY_CACHE_AGE.availability)
+          ? { item: candidate.item, providerIds: candidate.providerIds, genreIds: candidate.genreIds,
+              originalLanguage: candidate.originalLanguage, seriesType: candidate.seriesType }
+          : await getTitleAvailability(Number(id), mediaType).catch(() => null);
+        if (!availability || !passesFilters(availability, filters)) continue;
+        if (!isMounted || generation !== deckGenerationRef.current) return 0;
+        if (candidate.details && isFreshTimestamp(candidate.detailsAt, DISCOVERY_CACHE_AGE.details)) {
+          titleDetailsCache.set(key, { at: candidate.detailsAt!, promise: Promise.resolve(candidate.details) });
+          setTrailerDetails((current) => ({ ...current, [key]: candidate.details! }));
+          if (candidate.watchOptions && isFreshTimestamp(candidate.watchOptionsAt, DISCOVERY_CACHE_AGE.watchOptions)) {
+            const payload = { details: candidate.details, watchOptions: candidate.watchOptions };
+            recommendationPayloadCache.set(key, { at: candidate.watchOptionsAt!, promise: Promise.resolve(payload) });
+            setTrailerPayloads((current) => ({ ...current, [key]: payload }));
+          }
+        }
+        cachedEntries.push({ item: availability.item, rank: null, watchers: [] });
+        if (cachedEntries.length === 1) {
+          setVerifiedQueueScope(deckScope);
+          setCachedCurrent({ scope: deckScope, key });
+          setEntriesScope(deckScope);
+          setPage(1);
+          markDiscoveryStartup("cached_first_verified");
+        }
+        if (cachedEntries.length === 1) setEntries([...cachedEntries]);
+      }
+      if (cachedEntries.length > 1) setEntries([...cachedEntries]);
+      if (queue.entries.length && !cachedEntries.length) markDiscoveryStartup("cache_rejected");
+      return cachedEntries.length;
+    });
+
+    const withCachedEntries = (fresh: RankedRecommendation[]) => [
+      ...cachedEntries.map((entry) => fresh.find((candidate) => itemKey(candidate.item) === itemKey(entry.item)) ?? entry),
+      ...fresh.filter((entry) => !cachedEntries.some((candidate) => itemKey(candidate.item) === itemKey(entry.item)))
+    ];
+
     void (async () => {
+      const cachedCount = await cacheTask;
+      if (!isMounted || generation !== deckGenerationRef.current) return;
+      if (cachedCount === 0) setCacheMissScope(deckScope);
+      if (cachedCount >= 8) {
+        setFreshLoadedScope(deckScope);
+        // Refresh only social evidence for prepared cards, not the full catalog.
+        if (areReactionsReady) void fetchPreparedSocialSignals(userId, cachedEntries.map((entry) => entry.item)).then((social) => {
+          if (!isMounted || generation !== deckGenerationRef.current) return;
+          setFreshEntryKeys({ scope: deckScope, keys: new Set(cachedEntries.map((entry) => itemKey(entry.item))) });
+          setEntries((current) => current.map((entry) => ({
+            ...entry, watchers: social.get(itemKey(entry.item)) ?? []
+          })));
+        }).catch(() => { /* Cached cards remain usable without social labels. */ });
+        return;
+      }
+      if (!areReactionsReady) return;
       let results: RankedRecommendation[] = [];
       let resolvedPage = 1;
 
@@ -667,7 +865,20 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
           candidatePage,
           12,
           filters,
-          storedReactions
+          storedReactions,
+          [],
+          (verified) => {
+            if (!isMounted || generation !== deckGenerationRef.current || !verified.length) return;
+            const progress = trailerProgressRef.current;
+            if (progress?.currentKey && !verified.some((entry) => itemKey(entry.item) === progress.currentKey)) return;
+            if (progress && verified.every((entry) => progress.visitedKeys.includes(itemKey(entry.item)))) return;
+            setFreshEntryKeys({ scope: deckScope, keys: new Set(verified.map((entry) => itemKey(entry.item))) });
+            setEntriesScope(deckScope);
+            setEntries(withCachedEntries(verified));
+            setFreshLoadedScope(deckScope);
+            setPage(candidatePage);
+            markDiscoveryStartup("first_verified");
+          }
         );
         resolvedPage = candidatePage;
         if (results.length) {
@@ -679,20 +890,24 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
         return;
       }
 
+      setFreshEntryKeys({ scope: deckScope, keys: new Set(results.map((entry) => itemKey(entry.item))) });
       setEntriesScope(deckScope);
-      setEntries(results);
+      setEntries(withCachedEntries(results));
+      if (results.length) setFreshLoadedScope(deckScope);
       setPage(resolvedPage);
+      if (results.length) markDiscoveryStartup("first_verified");
     })()
       .catch(() => {
         if (isMounted && generation === deckGenerationRef.current) {
+          setCacheMissScope(deckScope);
           // Nunca mostramos el fallback a ciegas: si no pudimos armar el mazo
           // respetando reacciones, seria posible volver a ofrecer un titulo
           // que la persona acaba de pasar de largo.
-          if (!hasCompatibleEntries) {
+          if (!hasCompatibleEntries && !cachedEntries.length) {
             setEntries([]);
             setEntriesScope(null);
           }
-          if (!hasCompatibleEntries) setPage(1);
+          if (!hasCompatibleEntries && !cachedEntries.length) setPage(1);
           setDeckLoadError(true);
         }
       })
@@ -709,7 +924,7 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
         loadingPageRef.current = null;
       }
     };
-  }, [userId, filters, areFiltersReady, areReactionsReady, deckReloadKey, deckScope]);
+  }, [userId, filters, areFiltersReady, areReactionsReady, deckReloadKey, deckScope, progressState?.scope, progressScope, active, isDocumentVisible]);
 
   useEffect(() => {
     // El guard va por isLoadingDeck y no por entries.length: si la primera
@@ -722,11 +937,12 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
         maxPages: MAX_DECK_PAGES,
         failed: trailerPageError
       });
-    if (entriesScope !== deckScope || isLoadingDeck || trailerPageError || !needsMore || page >= MAX_DECK_PAGES || loadingPageRef.current !== null) {
+    if (!active || !isDocumentVisible || !areReactionsReady || entriesScope !== deckScope || isLoadingDeck || trailerPageError || !needsMore || page >= MAX_DECK_PAGES || loadingPageRef.current !== null) {
       return;
     }
 
     const nextPage = page + 1;
+    const refillStarted = performance.now();
     const generation = deckGenerationRef.current;
     loadingPageRef.current = nextPage;
     // Los ya cargados van al servidor: la tanda nueva son los siguientes que faltan, sin repetidos.
@@ -757,21 +973,26 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
         if (generation === deckGenerationRef.current) setTrailerPageError(true);
       })
       .finally(() => {
+        if (generation === deckGenerationRef.current) recordDiscoveryStartupMetric("refill_ms", performance.now() - refillStarted);
         if (generation === deckGenerationRef.current) loadingPageRef.current = null;
       });
-  }, [circleEntries.length, entries, isLoadingDeck, page, userId, filters, storedReactions, trailerScan.complete, unexploredTrailerItems.length, shownTrailerItem, trailerProgress, trailerPageError, pageRetryKey, entriesScope, deckScope]);
+  }, [active, isDocumentVisible, areReactionsReady, circleEntries.length, entries, isLoadingDeck, page, userId, filters, storedReactions, trailerScan.complete, unexploredTrailerItems.length, shownTrailerItem, trailerProgress, trailerPageError, pageRetryKey, entriesScope, deckScope]);
 
   useEffect(() => {
     let isMounted = true;
-    hasReactionSnapshotRef.current = false;
-    setAreReactionsReady(false);
-    setReactionSyncError(false);
-    setSyncMessage(null);
-    setEntries([]);
-    setCurrentIndex(0);
-    setIsLoadingDeck(true);
-    setIsInitialCardReady(false);
-    setDeckLoadError(false);
+    const initKey = `${userId}:${reactionReloadKey}`;
+    if (reactionInitKeyRef.current !== initKey) {
+      reactionInitKeyRef.current = initKey;
+      hasReactionSnapshotRef.current = false;
+      setAreReactionsReady(false);
+      setReactionSyncError(false);
+      setSyncMessage(null);
+      setEntries([]);
+      setCurrentIndex(0);
+      setIsLoadingDeck(true);
+      setIsInitialCardReady(false);
+      setDeckLoadError(false);
+    }
 
     async function loadStoredReactions() {
       const requestId = ++reactionsRequestRef.current;
@@ -782,6 +1003,7 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
           hasReactionSnapshotRef.current = true;
           setStoredReactions(reactions);
           setAreReactionsReady(true);
+          markDiscoveryStartup("reactions_ready");
           setReactionSyncError(false);
         }
       } catch {
@@ -810,20 +1032,25 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
       void loadStoredReactions();
     }
 
-    void loadStoredReactions();
+    // La comprobación puntual de la cola ya protege la primera ficha. El
+    // historial completo solo hace falta al reponerla o si no había caché.
+    if (!hasReactionSnapshotRef.current && (initialTitleScope === deckScope || cacheMissScope === deckScope)) {
+      void loadStoredReactions();
+    }
     window.addEventListener(REACTIONS_UPDATED_EVENT, handleReactionsUpdated as EventListener);
 
     return () => {
       isMounted = false;
       window.removeEventListener(REACTIONS_UPDATED_EVENT, handleReactionsUpdated as EventListener);
     };
-  }, [userId, reactionReloadKey]);
+  }, [userId, reactionReloadKey, initialTitleScope, cacheMissScope, deckScope]);
 
   useEffect(() => {
     setCurrentIndex(0);
   }, [reactedKeys, entries]);
 
   function replaceStoredReaction(item: DiscoveryItem, reaction: StoredReaction["reaction"]) {
+    void removeDiscoveryQueueItem(userId, progressScope, item);
     // Invalida una lectura iniciada antes del upsert para que no pise el
     // estado optimista con una respuesta vieja.
     reactionsRequestRef.current += 1;
@@ -1293,6 +1520,7 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
   }
 
   function startTrailerTransition(movement: { history: DiscoveryItem[]; index: number }, direction: "next" | "previous", offset = 0) {
+    const transitionStarted = performance.now();
     if (trailerTransitionTimerRef.current !== null) window.clearTimeout(trailerTransitionTimerRef.current);
     trailerPaneRef.current?.style.setProperty("--trailer-drag", `${offset}px`);
     setDragPreview(null);
@@ -1300,6 +1528,7 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
     setIsTrailerReturning(false);
     setTrailerTransition({ next: movement.history[movement.index], direction });
     trailerTransitionTimerRef.current = window.setTimeout(() => {
+      recordDiscoveryStartupMetric("transition_ms", performance.now() - transitionStarted);
       saveTrailerProgress(advanceTrailerProgress(trailerProgress ?? EMPTY_TRAILER_PROGRESS, movement.history.map(itemKey), movement.index));
       setTrailerHistory(movement.history);
       setTrailerHistoryIndex(movement.index);
@@ -1582,7 +1811,14 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
 
   const activeFilterCount = countActiveFilters(filters);
   const isDiscoverBooting =
-    !areFiltersReady || (!areReactionsReady && !reactionSyncError) || (isLoadingDeck && !hasCompatibleEntries);
+    !areFiltersReady || (!areReactionsReady && verifiedQueueScope !== deckScope && !reactionSyncError) || (isLoadingDeck && !hasCompatibleEntries);
+  useEffect(() => {
+    if (!isDiscoverBooting && entriesScope === deckScope && shownTrailerItem) {
+      markDiscoveryStartup("first_title_visible");
+      onInitialTitleReady?.(userId);
+      setInitialTitleScope(deckScope);
+    }
+  }, [isDiscoverBooting, entriesScope, deckScope, shownTrailerItem, onInitialTitleReady, userId]);
   const shownTrailerKey = shownTrailerItem ? itemKey(shownTrailerItem) : null;
   const shownTrailerPayload = shownTrailerKey ? trailerPayloads[shownTrailerKey] ?? null : null;
   // El reproductor arranca apenas está la ficha; las plataformas llegan después sin frenarlo.
@@ -1590,9 +1826,7 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
   const shownTrailerDetails = (shownTrailerKey ? trailerDetails[shownTrailerKey] : null) ?? shownTrailerPayload?.details ?? null;
   const shownTrailerWatchOptions = shownTrailerPayload?.watchOptions ?? EMPTY_WATCH;
   const upcomingTrailerUrl = upcomingTrailerItem ? trailerDetails[itemKey(upcomingTrailerItem)]?.trailerUrl ?? null : null;
-  const previousTrailerUrl = previousTrailerItem ? trailerDetails[itemKey(previousTrailerItem)]?.trailerUrl ?? null : null;
   const shownTrailerBackdrop = shownTrailerItem?.backdropUrl || shownTrailerDetails?.backdropUrl || null;
-  const shownTrailerArtwork = shownTrailerBackdrop || (shownTrailerItem?.posterUrl !== "/images/base.png" ? shownTrailerItem?.posterUrl : null);
   const shownTrailerGenres = shownTrailerDetails?.genres.length ? shownTrailerDetails.genres : shownTrailerItem?.genres ?? [];
   const shownTrailerSeasonCount = shownTrailerItem?.mediaType === "tv"
     ? shownTrailerItem.seasonCount ?? shownTrailerDetails?.seasons.filter((season) => season.seasonNumber > 0).length
@@ -1709,7 +1943,7 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
           onPointerDown={handleWatchedPointerDown} onPointerMove={handleWatchedPointerMove}
           onPointerUp={(event) => handleWatchedPointerUp(event, item)} onPointerCancel={handleWatchedPointerCancel}
           disabled={disabled} aria-label="Ya la vi">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6Z" /><circle cx="12" cy="12" r="2.5" /></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12c2.5-4 5.8-6 10-6s7.5 2 10 6c-2.5 4-5.8 6-10 6S4.5 16 2 12Z" /><circle cx="12" cy="12" r="2.5" /></svg>
           <span className="discover-action__button-label">Ya la vi</span>
         </button>
         <span className="discover-action__label">Ya la vi</span>
@@ -1752,10 +1986,16 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
         </div>
       ) : isDiscoverBooting ? (
         <div className="discover-loading-gate" role="status" aria-live="polite">
-          <div className="discover-loading-gate__card">
-            <p className="section-eyebrow">Descubrí</p>
-            <LoadingState label="Armando tu ranking..." />
+          <div className="discover-loading-gate__skeleton" aria-hidden="true">
+            <div className="discover-loading-gate__media" />
+            <div className="discover-loading-gate__info">
+              <span className="discover-loading-gate__line discover-loading-gate__line--title" />
+              <span className="discover-loading-gate__line discover-loading-gate__line--facts" />
+              <span className="discover-loading-gate__line" />
+              <span className="discover-loading-gate__line discover-loading-gate__line--short" />
+            </div>
           </div>
+          <p className="discover-loading-gate__status">Preparando Descubrí...</p>
         </div>
       ) : deckLoadError && !hasCompatibleEntries ? (
         <div className="discover-empty-state">
@@ -1773,7 +2013,7 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
       ) : (
         <>
       <div className="discover-filterbar">
-        <span
+        {!cachedBadgePending ? <span
           className="discover-circle-badge"
           aria-label={
             badgeRank !== null
@@ -1787,7 +2027,7 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
           ) : null}
           <span className="discover-circle-badge__full">{badgeInsideCircle ? "En tu círculo" : "Fuera de tu círculo"}</span>
           <span className="discover-circle-badge__compact" aria-hidden="true">{badgeInsideCircle ? "Tu círculo" : "Fuera del círculo"}</span>
-        </span>
+        </span> : null}
 
         <button
           type="button"
@@ -1855,26 +2095,7 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
             al pasar, el precargado se reutiliza y React nunca mueve un iframe
             ya cargado (moverlo lo recargaría).
           */}
-          {previousTrailerItem && previousTrailerUrl ? (
-            <DiscoverTrailerPlayer
-              key={itemKey(previousTrailerItem)}
-              title={previousTrailerItem.title}
-              trailerUrl={previousTrailerUrl}
-              posterUrl={previousTrailerItem.posterUrl}
-              backdropUrl={previousTrailerItem.backdropUrl}
-              active={false}
-              preload
-              soundEnabled={trailerSoundEnabled}
-              onSoundEnabledChange={changeTrailerSound}
-            />
-          ) : null}
-          {!trailerDetailsReady && !horizontalSession ? (
-            <div key={`preparing:${itemKey(shownTrailerItem)}`} className="discover-trailer__preparing" role="status">
-              {shownTrailerArtwork ? <img className={shownTrailerBackdrop ? "is-backdrop" : ""} src={shownTrailerArtwork} alt="" /> : null}
-              <span>Preparando este título...</span>
-            </div>
-          ) : (
-            <DiscoverTrailerPlayer
+          <DiscoverTrailerPlayer
               key={itemKey(shownTrailerItem)}
               title={shownTrailerItem.title}
               trailerUrl={shownTrailerDetails?.trailerUrl ?? null}
@@ -1888,9 +2109,8 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile }: Recom
               onNavigate={navigateHorizontalTrailer}
               canNavigatePrevious={Boolean(previousTrailerItem)}
               canNavigateNext={Boolean(upcomingTrailerItem)}
-            />
-          )}
-          {upcomingTrailerItem && upcomingTrailerUrl ? (
+          />
+          {hasShownInitialTitle && upcomingTrailerItem && upcomingTrailerUrl ? (
             <DiscoverTrailerPlayer
               key={itemKey(upcomingTrailerItem)}
               title={upcomingTrailerItem.title}

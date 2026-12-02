@@ -152,6 +152,7 @@ export function getReactionSaveErrorMessage(error: unknown) {
 }
 
 function notifyReactionsUpdated(userId: string) {
+  pendingStoredReactions.delete(userId);
   if (typeof window === "undefined") {
     return;
   }
@@ -163,46 +164,86 @@ function notifyReactionsUpdated(userId: string) {
   );
 }
 
-export async function fetchStoredReactions(userId: string): Promise<StoredReaction[]> {
-  if (!supabase) {
+const pendingStoredReactions = new Map<string, Promise<StoredReaction[]>>();
+
+async function loadStoredReactions(userId: string): Promise<StoredReaction[]> {
+  const client = supabase;
+  if (!client) {
     throw new Error("Supabase no está configurado.");
   }
 
-  const remoteReactions: StoredReaction[] = [];
-  let from = 0;
-
-  while (true) {
-    const { data, error } = await supabase
+  const readPage = async (from: number) => {
+    const { data, error, count } = await client
       .from("media_reactions")
-      .select("tmdb_id, media_type, reaction, created_at")
+      .select("tmdb_id, media_type, reaction, created_at", from === 0 ? { count: "exact" } : {})
       .eq("user_id", userId)
       .in("reaction", ALL_REACTIONS)
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
       .range(from, from + REACTION_PAGE_SIZE - 1);
-
-    if (error) {
-      throw error;
-    }
-
-    const page = data ?? [];
-    remoteReactions.push(
-      ...page.map((entry) => ({
+    if (error) throw error;
+    return {
+      count,
+      entries: (data ?? []).map((entry) => ({
         tmdbId: Number(entry.tmdb_id),
         mediaType: entry.media_type as MediaType,
         reaction: entry.reaction as RecommendationReaction,
         createdAt: (entry.created_at as string | null) ?? null
       }))
-    );
+    };
+  };
 
-    if (page.length < REACTION_PAGE_SIZE) {
-      break;
+  const first = await readPage(0);
+  const remoteReactions = [...first.entries];
+  if (first.count !== null) {
+    const pages = Math.ceil(first.count / REACTION_PAGE_SIZE);
+    for (let page = 1; page < pages; page += 4) {
+      const batch = await Promise.all(
+        Array.from({ length: Math.min(4, pages - page) }, (_, index) => readPage((page + index) * REACTION_PAGE_SIZE))
+      );
+      batch.forEach((result) => remoteReactions.push(...result.entries));
     }
-
-    from += page.length;
+  } else {
+    for (let from = REACTION_PAGE_SIZE; remoteReactions.length === from; from += REACTION_PAGE_SIZE) {
+      const next = await readPage(from);
+      remoteReactions.push(...next.entries);
+      if (next.entries.length < REACTION_PAGE_SIZE) break;
+    }
   }
 
   return mergeStoredReactions(remoteReactions, readRecentReactionCache(userId));
+}
+
+export function fetchStoredReactions(userId: string): Promise<StoredReaction[]> {
+  const pending = pendingStoredReactions.get(userId);
+  if (pending) return pending;
+  const request = loadStoredReactions(userId);
+  pendingStoredReactions.set(userId, request);
+  void request.finally(() => {
+    if (pendingStoredReactions.get(userId) === request) pendingStoredReactions.delete(userId);
+  }).catch(() => undefined);
+  return request;
+}
+
+/** A complete remote snapshot for just the prepared queue, not the whole history. */
+export async function fetchReactionsForQueuedTitles(userId: string, keys: string[]): Promise<StoredReaction[]> {
+  if (!keys.length) return [];
+  if (!supabase) throw new Error("Supabase no está configurado.");
+  const wanted = new Set(keys);
+  const ids = [...new Set(keys.map((key) => Number(key.split("-")[1])).filter(Number.isFinite))];
+  if (!ids.length) return [];
+  const { data, error } = await supabase.from("media_reactions")
+    .select("tmdb_id, media_type, reaction, created_at")
+    .eq("user_id", userId)
+    .in("tmdb_id", ids)
+    .in("reaction", ALL_REACTIONS);
+  if (error) throw error;
+  return (data ?? []).filter((entry) => wanted.has(`${entry.media_type}-${entry.tmdb_id}`)).map((entry) => ({
+    tmdbId: Number(entry.tmdb_id),
+    mediaType: entry.media_type as MediaType,
+    reaction: entry.reaction as RecommendationReaction,
+    createdAt: (entry.created_at as string | null) ?? null
+  }));
 }
 
 export async function saveStoredReaction(input: {
@@ -305,17 +346,20 @@ export type TitleReactionUser = {
 
 /** Trae solo las reacciones que implican haber visto el titulo: son las unicas que puntuan. */
 export async function fetchRatedReactionsForUserIds(
-  userIds: string[]
+  userIds: string[],
+  tmdbIds?: number[]
 ): Promise<FollowedRatedReaction[]> {
-  if (!supabase || userIds.length === 0) {
+  if (!supabase || userIds.length === 0 || tmdbIds?.length === 0) {
     return [];
   }
 
-  const { data, error } = await supabase
+  let request = supabase
     .from("media_reactions")
     .select("user_id, tmdb_id, media_type, reaction, created_at")
     .in("reaction", RATED_REACTIONS)
     .in("user_id", userIds);
+  if (tmdbIds) request = request.in("tmdb_id", tmdbIds);
+  const { data, error } = await request;
 
   if (error) {
     throw error;

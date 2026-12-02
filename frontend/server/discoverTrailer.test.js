@@ -168,6 +168,8 @@ test("no declara vacío mientras escanea ni al cambiar plataformas; continúa ha
   assert.equal(query(3, true, 0), true);
   assert.equal(query(3, false, 0), false);
   assert.equal(query(19, true, 0), true);
+  assert.equal(query(3, true, 7, true), true);
+  assert.equal(query(3, true, 8, true), false);
   assert.equal(query(20, true, 0), false);
   assert.equal(trailerEmptyPhase({ page: 20, scanComplete: true, maxPages: 20, failed: false }), "limit");
   assert.equal(trailerEmptyPhase({ page: 5, scanComplete: true, maxPages: 20, failed: true }), "error");

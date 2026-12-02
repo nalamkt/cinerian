@@ -4,6 +4,9 @@ import { ensureProfile, getCurrentSession, type Profile } from "../lib/auth";
 import { followUser } from "../lib/follows";
 import { PENDING_INVITE_STORAGE_KEY, redeemInvite } from "../lib/invites";
 import { supabase } from "../lib/supabase";
+import { markDiscoveryStartup } from "../lib/discoveryStartupTiming";
+import { fetchDiscoverFilters } from "../lib/discoverFilters";
+import { warmDiscoveryQueue, clearDiscoveryWarmup } from "../lib/discoveryWarmup";
 
 type AuthState = {
   session: Session | null;
@@ -66,6 +69,7 @@ export function useAuth() {
     async function bootstrap() {
       try {
         const session = await getCurrentSession();
+        markDiscoveryStartup("session_restored");
         if (!isMounted) {
           return;
         }
@@ -80,7 +84,10 @@ export function useAuth() {
           return;
         }
 
+        warmDiscoveryQueue(session.user.id);
+        void fetchDiscoverFilters(session.user.id).catch(() => undefined);
         const profile = await establishProfile(session.user);
+        markDiscoveryStartup("profile_ready");
         if (!isMounted) {
           return;
         }
@@ -121,6 +128,7 @@ export function useAuth() {
       // de la app. INITIAL_SESSION puede llegar mientras Safari rehidrata el
       // storage, y no debe causar un flash del formulario de acceso.
       if (event === "SIGNED_OUT") {
+        clearDiscoveryWarmup();
         setState({
           session: null,
           profile: null,
@@ -159,6 +167,7 @@ export function useAuth() {
 
       void establishProfile(session.user)
         .then((profile) => {
+          markDiscoveryStartup("profile_ready");
           setState({
             session,
             profile,
