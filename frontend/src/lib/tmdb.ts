@@ -999,7 +999,8 @@ const TMDB_TYPE_MINISERIES = "2";
 
 export async function getRecommendationTitlesByPage(
   page: number,
-  filters: DiscoverFilters = NO_FILTERS
+  filters: DiscoverFilters = NO_FILTERS,
+  sortBy: "vote_average.desc" | "popularity.desc" = "vote_average.desc"
 ): Promise<DiscoveryItem[]> {
   if (!apiKey) {
     return demoDiscovery;
@@ -1018,7 +1019,7 @@ export async function getRecommendationTitlesByPage(
     url.searchParams.set("api_key", apiKey as string);
     url.searchParams.set("include_adult", "false");
     url.searchParams.set("language", "es-MX");
-    url.searchParams.set("sort_by", "vote_average.desc");
+    url.searchParams.set("sort_by", sortBy);
     url.searchParams.set("vote_count.gte", String(MIN_RECOMMENDATION_VOTE_COUNT));
     url.searchParams.set("page", String(page));
 
@@ -1303,6 +1304,30 @@ export async function getNowPlayingTitles(): Promise<DiscoveryItem[]> {
 }
 
 const similarTitlesCache = new Map<string, Promise<DiscoveryItem[]>>();
+
+const titleRecommendationsCache = new Map<string, { at: number; promise: Promise<DiscoveryItem[]> }>();
+
+export async function getTitleRecommendations(tmdbId: number, mediaType: MediaType, limit = 20): Promise<DiscoveryItem[]> {
+  if (!apiKey) return [];
+  const key = `${mediaType}-${tmdbId}`;
+  const cached = titleRecommendationsCache.get(key);
+  if (cached && Date.now() - cached.at < 6 * 60 * 60 * 1000) return (await cached.promise).slice(0, limit);
+  const url = new URL(`${baseUrl}/${mediaType}/${tmdbId}/recommendations`);
+  url.searchParams.set("api_key", apiKey);
+  url.searchParams.set("language", "es-MX");
+  url.searchParams.set("page", "1");
+  const promise = fetchTmdbWithRetry(url.toString()).then(async (response) => {
+    if (!response.ok) throw new Error("TMDB no pudo cargar recomendaciones relacionadas.");
+    const payload = await response.json() as { results?: Record<string, unknown>[] };
+    if (!Array.isArray(payload.results)) throw new Error("TMDB devolvió recomendaciones inválidas.");
+    return payload.results.filter(isSupportedDiscoverResult)
+      .map((item) => normalizeItem({ ...item, media_type: mediaType }));
+  });
+  titleRecommendationsCache.set(key, { at: Date.now(), promise });
+  if (titleRecommendationsCache.size > 30) titleRecommendationsCache.delete(titleRecommendationsCache.keys().next().value!);
+  promise.catch(() => { if (titleRecommendationsCache.get(key)?.promise === promise) titleRecommendationsCache.delete(key); });
+  return (await promise).slice(0, limit);
+}
 
 export async function getSimilarTitles(
   tmdbId: number,

@@ -2,11 +2,13 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { DiscoverySurface } from "./DiscoverySurface";
 import { RecommendationPanel } from "./RecommendationPanel";
 import type { DiscoverFilters } from "../lib/tmdb";
+import type { CurrentWatchingEntry } from "../lib/auth";
 
 const SearchPanel = lazy(() => import("./SearchPanel").then((module) => ({ default: module.SearchPanel })));
 
 type DiscoveryHubProps = {
   userId: string;
+  currentWatching: CurrentWatchingEntry[];
   canSearch: boolean;
   canDiscover: boolean;
   active: boolean;
@@ -21,7 +23,7 @@ type DiscoveryHubProps = {
   onFiltersReady?: (userId: string, filters: DiscoverFilters) => void;
 };
 
-export function DiscoveryHub({ userId, canSearch, canDiscover, active, query, onQueryChange, isBrowsing, onToggleBrowse, isGlobalSearchOpen, onCloseSearch, onOpenUserProfile, onInitialTitleReady, onFiltersReady }: DiscoveryHubProps) {
+export function DiscoveryHub({ userId, currentWatching, canSearch, canDiscover, active, query, onQueryChange, isBrowsing, onToggleBrowse, isGlobalSearchOpen, onCloseSearch, onOpenUserProfile, onInitialTitleReady, onFiltersReady }: DiscoveryHubProps) {
   const showingSearch = Boolean(query.trim()) || isBrowsing || isGlobalSearchOpen || !canDiscover;
   const [hasOpenedSearch, setHasOpenedSearch] = useState(showingSearch);
 
@@ -47,7 +49,7 @@ export function DiscoveryHub({ userId, canSearch, canDiscover, active, query, on
         />
       </Suspense> : null}
       deck={canDiscover ? (
-        <RecommendationPanel key={userId} userId={userId} active={active && !showingSearch} onOpenUserProfile={onOpenUserProfile} onInitialTitleReady={onInitialTitleReady} onFiltersReady={onFiltersReady} />
+        <RecommendationPanel key={userId} userId={userId} currentWatching={currentWatching} active={active && !showingSearch} onOpenUserProfile={onOpenUserProfile} onInitialTitleReady={onInitialTitleReady} onFiltersReady={onFiltersReady} />
       ) : null}
       showDeck={!showingSearch}
     />

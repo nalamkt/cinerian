@@ -388,7 +388,8 @@ test("la tanda nueva trae los siguientes que faltan: sin repetir el último ni p
   assert.match(recommendations, /loadedKeys: Iterable<string> = \[\]/);
   assert.match(recommendations, /\.filter\(\(entry\) => !loaded\.has\(candidateKey\(entry\.item\.mediaType, entry\.item\.id\)\)\)\s*\.slice\(offset, offset \+ limit\)/);
   assert.match(recommendations, /const offset = loaded\.size \? 0 :/);
-  assert.match(panel, /fetchSocialRecommendations\(userId, nextPage, 12, filters, storedReactions, entries\.map\(\(entry\) => itemKey\(entry\.item\)\)\)/);
+  assert.match(panel, /fetchSocialRecommendations\(userId, nextPage, 12, filters, storedReactions, entries\.map\(\(entry\) => itemKey\(entry\.item\)\), undefined, currentWatching\)/);
+  assert.match(recommendations, /if \(followingIds\.length === 0\) \{[\s\S]*?currentWatching,\s*page,\s*loaded,/);
 });
 
 test("el botón Filtros muestra en rojo cuántos filtros hay activos", () => {

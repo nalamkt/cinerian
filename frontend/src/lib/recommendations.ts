@@ -12,15 +12,18 @@ import {
 } from "./reactions";
 import {
   getRecommendationTitlesByPage,
+  getSimilarTitles,
   getTitleAvailability,
   getTitleById,
+  getTitleRecommendations,
   NO_FILTERS,
   type DiscoverFilters
 } from "./tmdb";
 import type { DiscoveryItem, MediaType } from "../types";
-import { compareByWeightedTmdbScore } from "./titleRanking";
 import { matchesOriginalLanguages } from "./originalLanguages";
-import { markDiscoveryStartup } from "./discoveryStartupTiming";
+import { markDiscoveryStartup, recordDiscoveryStartupMetric } from "./discoveryStartupTiming";
+import { orderNonSocialCandidates, selectPersonalSeeds, type RelatedCandidate } from "./discoveryAffinity";
+import type { CurrentWatchingEntry } from "./auth";
 
 const REACTION_WEIGHT: Record<RatedReaction, number> = {
   superliked: 6,
@@ -146,10 +149,6 @@ function candidateKey(mediaType: MediaType, tmdbId: number) {
   return `${mediaType}-${tmdbId}`;
 }
 
-function sortByTmdbScore(items: DiscoveryItem[]) {
-  return [...items].sort(compareByWeightedTmdbScore);
-}
-
 function normalizeGenreLabel(value: string) {
   return value.trim().toLowerCase();
 }
@@ -199,7 +198,6 @@ async function buildOwnGenreAffinity(ownReactions: StoredReaction[]): Promise<Se
  * Descubri quedaria vacio aunque TMDB tenga miles de paginas mas.
  */
 const MAX_BACKFILL_PAGES = 8;
-const BACKFILL_PAGE_CONCURRENCY = 4;
 
 /**
  * Cada "pagina" del mazo escanea MAX_BACKFILL_PAGES paginas reales de TMDB.
@@ -218,63 +216,104 @@ async function collectFillerTitles(
   needed: number,
   excludedKeys: Set<string>,
   filters: DiscoverFilters,
+  ownReactions: StoredReaction[],
+  currentWatching: CurrentWatchingEntry[],
+  deckPage: number,
   alreadyPicked: Set<string> = new Set(),
   onVerifiedPartial?: (items: DiscoveryItem[]) => void
 ): Promise<DiscoveryItem[]> {
+  const started = performance.now();
   const picked: DiscoveryItem[] = [];
-  const seen = new Set(alreadyPicked);
-  const pages: PromiseSettledResult<DiscoveryItem[]>[] = [];
-  for (let offset = 0; offset < MAX_BACKFILL_PAGES; offset += BACKFILL_PAGE_CONCURRENCY) {
-    pages.push(...await Promise.allSettled(
-      Array.from({ length: Math.min(BACKFILL_PAGE_CONCURRENCY, MAX_BACKFILL_PAGES - offset) }, (_, index) =>
-        getRecommendationTitlesByPage(startPage + offset + index, filters)
-      )
-    ));
-  }
-  if (pages.every((page) => page.status === "rejected")) {
-    throw new Error("TMDB no pudo cargar paginas del catalogo.");
-  }
-  const pageFailed = pages.some((page) => page.status === "rejected");
-
-  // TMDB pagina por promedio bruto. Primero juntamos el bloque completo y
-  // despues lo ordenamos por nota ponderada para comparar muestras distintas.
-  const candidates = sortByTmdbScore(
-    pages.flatMap((page) => page.status === "fulfilled" ? page.value : []).filter((item) => {
-      const key = candidateKey(item.mediaType, item.id);
-      if (excludedKeys.has(key) || seen.has(key)) {
-        return false;
-      }
-
-      seen.add(key);
-      return true;
-    })
-  );
-
-  // Discover de TMDB aproxima la disponibilidad: comprobamos los proveedores
-  // argentinos reales en tandas acotadas antes de ofrecer cada titulo.
-  const verificationLimit = Math.min(candidates.length, Math.max(needed * 8, 48));
+  const excluded = new Set([...excludedKeys, ...alreadyPicked]);
+  const seeds = selectPersonalSeeds(ownReactions, currentWatching, deckPage);
+  const related: RelatedCandidate[] = [];
+  const catalog: DiscoveryItem[] = [];
+  const positiveGenres = new Set<string>();
+  const negativeGenres = new Set<string>();
+  const normalized = (genre: string) => genre.trim().toLocaleLowerCase("es");
+  let lookups = 0;
   let verificationFailed = false;
-  for (let offset = 0; offset < verificationLimit && picked.length < needed; offset += 12) {
-    const checked = await Promise.allSettled(
-      candidates.slice(offset, offset + 12).map((item) => getTitleAvailability(item.id, item.mediaType))
-    );
-
-    for (const result of checked) {
-      if (picked.length >= needed) {
-        break;
-      }
-      if (result.status === "rejected") { verificationFailed = true; continue; }
-      if (result.value && passesFilters(result.value, filters)) picked.push(result.value.item);
-    }
-    if (picked.length) onVerifiedPartial?.(sortByTmdbScore(picked));
+  let sourceFailed = false;
+  const seedDetails = await Promise.allSettled(seeds.map((seed) => {
+    lookups += 1;
+    return getTitleById(seed.tmdbId, seed.mediaType);
+  }));
+  seedDetails.forEach((result) => {
+    if (result.status === "fulfilled") result.value?.genres.forEach((genre) => positiveGenres.add(normalized(genre)));
+  });
+  const negative = ownReactions.filter((entry) => entry.reaction === "disliked")
+    .sort((a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? ""))
+    .slice(0, 2);
+  const negativeDetails = await Promise.allSettled(negative.map((entry) => {
+    lookups += 1;
+    return getTitleById(entry.tmdbId, entry.mediaType);
+  }));
+  negativeDetails.forEach((result) => {
+    if (result.status === "fulfilled") result.value?.genres.forEach((genre) => negativeGenres.add(normalized(genre)));
+  });
+  const relatedResults = await Promise.allSettled(seeds.map((seed, index) => {
+    lookups += 1;
+    const kind: RelatedCandidate["kind"] = index === 2 ? "similar" : "recommendations";
+    const request = kind === "similar"
+      ? getSimilarTitles(seed.tmdbId, seed.mediaType, 20)
+      : getTitleRecommendations(seed.tmdbId, seed.mediaType, 20);
+    return request.then((items) => ({ items, seed, kind }));
+  }));
+  relatedResults.forEach((result) => {
+    if (result.status === "rejected") { sourceFailed = true; return; }
+    result.value.items.forEach((item) => related.push({
+      item, seedWeight: result.value.seed.weight, kind: result.value.kind
+    }));
+  });
+  if (seeds.length > 0 && seeds.length < 3 && !related.length) {
+    lookups += 1;
+    try {
+      const similar = await getSimilarTitles(seeds[0].tmdbId, seeds[0].mediaType, 20);
+      similar.forEach((item) => related.push({ item, seedWeight: seeds[0].weight, kind: "similar" }));
+    } catch { sourceFailed = true; }
   }
 
-  // Una lista de TMDB no demuestra disponibilidad ni idioma: nunca ofrecemos
-  // candidatos sin verificar solo para ocultar un fallo de sus detalles.
-  if (!picked.length && (verificationFailed || pageFailed)) throw new Error("TMDB no pudo verificar títulos para estos filtros.");
-
-  // El relleno no compite con el ranking social.
-  return sortByTmdbScore(picked);
+  const checkedKeys = new Set<string>();
+  let affinityByKey = new Map<string, number>();
+  for (let pageOffset = 0; pageOffset < MAX_BACKFILL_PAGES && picked.length < needed; pageOffset += 2) {
+    const pages = await Promise.allSettled([0, 1].map((offset) => {
+      lookups += filters.contentType === "all" ? 2 : 1;
+      return getRecommendationTitlesByPage(startPage + pageOffset + offset, filters, "popularity.desc");
+    }));
+    pages.forEach((result) => {
+      if (result.status === "fulfilled") catalog.push(...result.value);
+      else sourceFailed = true;
+    });
+    const ordered = orderNonSocialCandidates(related, catalog, positiveGenres, negativeGenres, excluded);
+    affinityByKey = ordered.affinityByKey;
+    const candidates = ordered.items.filter((item) => !checkedKeys.has(candidateKey(item.mediaType, item.id)));
+    for (let offset = 0; offset < candidates.length && picked.length < needed; offset += 8) {
+      const previousCount = picked.length;
+      const batch = candidates.slice(offset, offset + 8);
+      const checked = await Promise.allSettled(batch.map((item) => {
+        checkedKeys.add(candidateKey(item.mediaType, item.id));
+        lookups += 1;
+        return getTitleAvailability(item.id, item.mediaType);
+      }));
+      checked.forEach((result) => {
+        if (picked.length >= needed) return;
+        if (result.status === "rejected") { verificationFailed = true; return; }
+        if (result.value && passesFilters(result.value, filters)) {
+          picked.push(result.value.item);
+          excluded.add(candidateKey(result.value.item.mediaType, result.value.item.id));
+        }
+      });
+      if (picked.length > previousCount) onVerifiedPartial?.([...picked]);
+    }
+  }
+  recordDiscoveryStartupMetric("recommendation_generation_ms", performance.now() - started);
+  recordDiscoveryStartupMetric("recommendation_tmdb_lookups", lookups);
+  recordDiscoveryStartupMetric("recommendation_candidates", checkedKeys.size);
+  recordDiscoveryStartupMetric("recommendation_genre_diversity", new Set(picked.flatMap((item) => item.genres.map(normalized))).size);
+  recordDiscoveryStartupMetric("recommendation_affinity_mean", picked.length
+    ? picked.reduce((sum, item) => sum + (affinityByKey.get(candidateKey(item.mediaType, item.id)) ?? 0), 0) / picked.length : 0);
+  if (!picked.length && (verificationFailed || sourceFailed)) throw new Error("TMDB no pudo verificar títulos para estos filtros.");
+  return picked;
 }
 
 type ScoredCandidate = {
@@ -638,7 +677,8 @@ export async function fetchSocialRecommendations(
   filters: DiscoverFilters = NO_FILTERS,
   knownReactions: StoredReaction[] = [],
   loadedKeys: Iterable<string> = [],
-  onVerifiedPartial?: (entries: RankedRecommendation[]) => void
+  onVerifiedPartial?: (entries: RankedRecommendation[]) => void,
+  currentWatching: CurrentWatchingEntry[] = []
 ): Promise<RankedRecommendation[]> {
   // Títulos que el mazo ya tiene ("movie-123"). Con ellos, la tanda nueva son
   // los siguientes que faltan en vez de cortar por posición: el reordenamiento
@@ -677,7 +717,10 @@ export async function fetchSocialRecommendations(
       limit,
       excludedKeys,
       filters,
-      new Set(),
+      resolvedOwnReactions,
+      currentWatching,
+      page,
+      loaded,
       (items) => onVerifiedPartial?.(items.map((item) => ({ item, rank: null, watchers: [] })))
     );
     return filler.map((item) => ({ item, rank: null, watchers: [] }));
@@ -821,7 +864,8 @@ export async function fetchSocialRecommendations(
   // se resuelven esos datos decorativos, solo cuando hacen falta títulos.
   const seenKeys = new Set([...loaded, ...detailed.map((entry) => candidateKey(entry.item.mediaType, entry.item.id))]);
   const fillerTask = detailed.length < limit
-    ? collectFillerTitles(catalogPageForDeckPage(page), limit - detailed.length, excludedKeys, filters, seenKeys)
+    ? collectFillerTitles(catalogPageForDeckPage(page), limit - detailed.length, excludedKeys, filters,
+        resolvedOwnReactions, currentWatching, page, seenKeys)
         .then((items) => ({ items, error: null }), (error: unknown) => ({ items: null, error }))
     : null;
 
@@ -856,7 +900,8 @@ export async function fetchSocialRecommendations(
     return ranked;
   }
 
-  // 5) Relleno: populares de TMDB. No llevan puesto (rank: null) pero SI
+  // 5) Relleno personalizado: afinidad, exploración y calidad. No lleva puesto
+  // (rank: null) pero SI
   // pueden llevar señal social — si alguien del círculo del usuario reaccionó
   // al título, esos watchers vienen con el item. Sin este cruce la tarjeta
   // decía "nadie de tu círculo la vio todavía" para películas que sí habían

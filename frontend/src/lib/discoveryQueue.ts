@@ -1,6 +1,7 @@
 import type { DiscoveryItem, MediaDetails, MediaType } from "../types";
 import type { TitleAvailability, WatchOptions } from "./tmdb";
 import type { TrailerProgress } from "./trailerProgress";
+import { RECOMMENDATION_ALGORITHM_VERSION } from "./discoveryAffinity";
 
 const DATABASE = "cinerian-discovery-cache";
 const STORE = "queues";
@@ -31,7 +32,7 @@ export type PreparedQueueEntry = {
   watchOptions?: WatchOptions;
   watchOptionsAt?: number;
 };
-export type PreparedQueue = { entries: PreparedQueueEntry[]; cursor: number; progress: TrailerProgress | null };
+export type PreparedQueue = { entries: PreparedQueueEntry[]; cursor: number; progress: TrailerProgress | null; algorithmVersion: number };
 export type PreparedQueueInput = {
   item: DiscoveryItem;
   availability: TitleAvailability | null;
@@ -51,7 +52,7 @@ let databasePromise: Promise<IDBDatabase> | null = null;
 
 function queueKey(userId: string, scope: string) { return userId + ":" + scope; }
 function titleKey(item: CachedTitleKey) { return item.mediaType + "-" + item.id; }
-function emptyQueue(): PreparedQueue { return { entries: [], cursor: 0, progress: null }; }
+function emptyQueue(): PreparedQueue { return { entries: [], cursor: 0, progress: null, algorithmVersion: RECOMMENDATION_ALGORITHM_VERSION }; }
 
 function openDatabase(): Promise<IDBDatabase> {
   if (databasePromise) return databasePromise;
@@ -89,7 +90,7 @@ export function parseCachedQueue(value: unknown, userId: string, scope: string, 
       entries: [...new Set(record.keys as string[])].map((key) => ({
         key, verifiedAt: 0, providerIds: [], genreIds: [], originalLanguage: null, seriesType: null
       })),
-      cursor: 0, progress: null
+      cursor: 0, progress: null, algorithmVersion: 1
     };
   }
   if (record.version !== VERSION || !Array.isArray(record.entries) || record.entries.length > MAX_ITEMS ||
@@ -102,6 +103,7 @@ export function parseCachedQueue(value: unknown, userId: string, scope: string, 
   const progress = record.progress as TrailerProgress | null;
   return {
     entries,
+    algorithmVersion: typeof record.algorithmVersion === "number" ? record.algorithmVersion : 1,
     cursor: typeof record.cursor === "number" && Number.isInteger(record.cursor) && record.cursor >= 0
       ? Math.min(record.cursor, entries.length) : 0,
     progress: progress && Array.isArray(progress.visitedKeys) && Array.isArray(progress.historyKeys) ? progress : null
@@ -189,6 +191,7 @@ export async function writePreparedDiscoveryQueue(userId: string, scope: string,
     }
     return {
       ...current, entries, updatedAt: now,
+      algorithmVersion: RECOMMENDATION_ALGORITHM_VERSION,
       cursor: Math.max(0, entries.findIndex((entry) => entry.key === current.progress?.currentKey))
     };
   });

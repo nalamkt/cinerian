@@ -77,6 +77,8 @@ test("cola IndexedDB: migración, ventana de tres fichas, progreso y aislamiento
     });
     assert.equal(await queue.writePreparedDiscoveryQueue("alice", "new", inputs), true);
     const prepared = await queue.readPreparedDiscoveryQueue("alice", "new");
+    assert.equal(prepared.algorithmVersion, 2);
+    assert.equal(idb.rows.get("alice:new").algorithmVersion, 2);
     assert.equal(prepared.entries.length, 10);
     assert.equal(prepared.entries.filter((entry) => entry.details).length, 3);
     assert.equal(prepared.entries.filter((entry) => entry.item).length, 3);
@@ -85,6 +87,7 @@ test("cola IndexedDB: migración, ventana de tres fichas, progreso y aislamiento
     await queue.saveDiscoveryQueueProgress("alice", "new", progress);
     assert.equal((await queue.readPreparedDiscoveryQueue("alice", "new")).cursor, 1);
     assert.deepEqual((await queue.readPreparedDiscoveryQueue("alice", "new")).progress, progress);
+    assert.equal(queue.parseCachedQueue({ ...idb.rows.get("alice:new"), algorithmVersion: undefined }, "alice", "new").algorithmVersion, 1);
     assert.equal((await queue.discoveryQueueSize("alice", "new")).prepared, 3);
     assert.equal((await queue.readPreparedDiscoveryQueue("bob", "new")).entries.length, 0);
     assert.equal(queue.parseCachedQueue(idb.rows.get("alice:new"), "alice", "new", Date.now() + 31 * 60 * 1000).entries.length, 10);

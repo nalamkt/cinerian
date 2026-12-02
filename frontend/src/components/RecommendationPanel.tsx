@@ -47,9 +47,11 @@ import {
   type WatchOptions
 } from "../lib/tmdb";
 import type { DiscoveryItem, MediaDetails, MediaType } from "../types";
+import type { CurrentWatchingEntry } from "../lib/auth";
 
 type RecommendationPanelProps = {
   userId: string;
+  currentWatching: CurrentWatchingEntry[];
   active: boolean;
   onOpenUserProfile?: (profile: { userId: string; username?: string }) => void;
   onInitialTitleReady?: (userId: string) => void;
@@ -253,7 +255,7 @@ function DiscoverCircleRank({ rank, inside, className = "" }: { rank: number | n
   </p>;
 }
 
-export function RecommendationPanel({ userId, active, onOpenUserProfile, onInitialTitleReady, onFiltersReady }: RecommendationPanelProps) {
+export function RecommendationPanel({ userId, currentWatching, active, onOpenUserProfile, onInitialTitleReady, onFiltersReady }: RecommendationPanelProps) {
   const { openMediaDetails, isMediaDetailsOpen } = useMediaDetails();
   // Arranca vacio a proposito: demoDiscovery es el respaldo para cuando faltan
   // las claves de TMDB, no un estado inicial. Usarlo como tal hacia que se
@@ -878,7 +880,8 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile, onIniti
             setFreshLoadedScope(deckScope);
             setPage(candidatePage);
             markDiscoveryStartup("first_verified");
-          }
+          },
+          currentWatching
         );
         resolvedPage = candidatePage;
         if (results.length) {
@@ -946,7 +949,7 @@ export function RecommendationPanel({ userId, active, onOpenUserProfile, onIniti
     const generation = deckGenerationRef.current;
     loadingPageRef.current = nextPage;
     // Los ya cargados van al servidor: la tanda nueva son los siguientes que faltan, sin repetidos.
-    void fetchSocialRecommendations(userId, nextPage, 12, filters, storedReactions, entries.map((entry) => itemKey(entry.item)))
+    void fetchSocialRecommendations(userId, nextPage, 12, filters, storedReactions, entries.map((entry) => itemKey(entry.item)), undefined, currentWatching)
       .then((results) => {
         if (generation !== deckGenerationRef.current) return;
         // La pagina avanza siempre, incluso si esta vino vacia: si no, el mazo

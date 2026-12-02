@@ -5,7 +5,7 @@ import { createServer } from "vite";
 
 const source = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-test("Descubrí consulta el bloque de catálogo con paralelismo acotado y solo muestra fichas verificadas", async () => {
+test("Descubrí amplía el catálogo en tandas de dos y solo muestra fichas verificadas", async () => {
   const originalFetch = globalThis.fetch;
   const vite = await createServer({ envFile: false, define: {
     "import.meta.env.VITE_TMDB_API_KEY": JSON.stringify("test-key"),
@@ -34,7 +34,7 @@ test("Descubrí consulta el bloque de catálogo con paralelismo acotado y solo m
     const partials = [];
     const rows = await fetchSocialRecommendations("test-user", 1, 12, { providerIds: [8], contentType: "movie", genreIds: [18], originalLanguages: ["en"] }, [], [], (items) => partials.push(items));
     assert.equal(catalogRequests, 8);
-    assert.equal(peakCatalogRequests, 4);
+    assert.equal(peakCatalogRequests, 2);
     assert.equal(rows.length, 7);
     assert.ok(rows.every((entry) => entry.item.id !== 1));
     assert.ok(partials.length >= 1);

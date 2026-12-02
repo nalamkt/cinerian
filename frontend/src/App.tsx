@@ -885,6 +885,7 @@ export default function App() {
         recommendations={hasDiscoveryAccess ? (
           <DiscoveryHub
             userId={session!.user.id}
+            currentWatching={localProfile?.current_watching ?? []}
             canSearch={canSearch}
             canDiscover={canDiscover}
             active={activeView === "recommendations" && !selectedProfileRoute}
