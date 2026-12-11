@@ -44,10 +44,9 @@ export function EditorialOnboardingModal({
       <div className="editorial-onboarding" role="dialog" aria-modal="true">
         <div className="editorial-onboarding__hero">
           <p className="section-eyebrow">Radar editorial</p>
-          <h2>Elegi que mundo del cine queres seguir</h2>
+          <h2>¿Qué noticias querés seguir?</h2>
           <p>
-            Vamos a mezclar noticias, estrenos y movimientos de industria con tu home social de
-            Cinerian para que no veas lo mismo que todo el mundo.
+            Elegí tus temas para ver noticias y estrenos junto a la actividad de tu círculo.
           </p>
         </div>
 

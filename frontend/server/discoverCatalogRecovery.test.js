@@ -76,7 +76,7 @@ test("el error conserva acceso a Filtros y el mazo anterior solo para los mismos
   const panel = readFileSync(new URL("../src/components/RecommendationPanel.tsx", import.meta.url), "utf8");
   assert.match(panel, /entriesScope\?\.startsWith\(`\$\{progressScope\}:`\)/);
   assert.match(panel, /deckLoadError && !hasCompatibleEntries/);
-  assert.match(panel, /className="discover-filterbar__button" onClick=\{\(\) => setIsFiltersOpen\(true\)\} aria-label="Abrir filtros"/);
+  assert.match(panel, /deckLoadError && !hasCompatibleEntries[\s\S]+?onClick=\{\(\) => setIsFiltersOpen\(true\)\}>\s*Editar filtros/);
   assert.match(panel, /deckLoadError && hasCompatibleEntries/);
   assert.match(panel, /setDeckReloadKey\(\(value\) => value \+ 1\)/);
 });

@@ -4,6 +4,7 @@ import { listProfiles, type Profile } from "../lib/auth";
 import { fetchFollowerCount, fetchFollowerUserIds, fetchFollowingUserIds } from "../lib/follows";
 import { fetchStoredReactions, isRatedReaction, REACTIONS_UPDATED_EVENT } from "../lib/reactions";
 import { EditProfileForm } from "./EditProfileForm";
+import { ModalBackdrop } from "./ModalBackdrop";
 import { DiscoverCinerianHelp } from "./DiscoverCinerianHelp";
 import { ProfileTabs } from "./ProfileTabs";
 
@@ -194,7 +195,7 @@ export function ProfilePanel({
           <div className="profile-hero__header">
             <div>
               {headerLabel ? <p className="section-eyebrow">{headerLabel}</p> : null}
-              <h2>{displayName}</h2>
+              {!viewerUserId && !isOwnProfile ? <h1>{displayName}</h1> : <h2>{displayName}</h2>}
               <p className="profile-handle">@{username}</p>
             </div>
 
@@ -318,15 +319,10 @@ export function ProfilePanel({
 
       {isOwnProfile && profile && onProfileUpdated && isEditing ? (
         createPortal(
-          <div
+          <ModalBackdrop
             className="media-modal__backdrop media-modal__backdrop--profile-editor"
-            role="presentation"
-            onClick={closeEditor}
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) {
-                closeEditor();
-              }
-            }}
+            label="Editar perfil"
+            onClose={closeEditor}
           >
             <div
               className="media-modal__frame"
@@ -338,8 +334,9 @@ export function ProfilePanel({
               }}
             >
               <div className="media-modal__panel" role="presentation" onClick={(event) => event.stopPropagation()}>
-                <div className="media-modal profile-editor-modal" role="dialog" aria-modal="true">
-                  <div className="media-modal__toolbar">
+                <div className="media-modal profile-editor-modal">
+                  <div className="profile-editor-modal__toolbar">
+                    <h3>Editar perfil</h3>
                     <button
                       type="button"
                       className="media-modal__back"
@@ -365,7 +362,7 @@ export function ProfilePanel({
                 </div>
               </div>
             </div>
-          </div>,
+          </ModalBackdrop>,
           document.body
         )
       ) : null}

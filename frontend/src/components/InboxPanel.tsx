@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { deleteFeedComment, fetchFeedComments } from "../lib/feed";
 import {
+  createReplyRequestKey,
   deleteInboxMessage,
   deleteCommentNotification,
   deleteRecommendationReply,
@@ -18,6 +19,7 @@ import {
   setRecommendationReplyReadState
 } from "../lib/inbox";
 import { useMediaDetails } from "./MediaDetailsModal";
+import { ModalBackdrop } from "./ModalBackdrop";
 import { LoadingState } from "./LoadingState";
 import { InboxCategoryTabs, InboxCommentList } from "./InboxActivity";
 import { activityTargetCategory, type ActivityTarget } from "../lib/activity";
@@ -34,6 +36,12 @@ type InboxPanelProps = {
   active: boolean;
   onStartRecommendation?: () => void;
   openTarget?: { target: ActivityTarget; key: number } | null;
+};
+
+type ReplyDraft = {
+  text: string;
+  status?: "sending" | "sent" | "failed" | "removed";
+  attempt?: { key: string; body: string };
 };
 
 function formatDaySeparator(isoDate: string): string {
@@ -87,12 +95,9 @@ function CommentPostPreviewModal({
   }
 
   return createPortal(
-    <div className="review-modal__backdrop" role="presentation" onClick={onClose}>
+    <ModalBackdrop className="review-modal__backdrop" label="Publicación comentada" onClose={onClose}>
       <section
         className="review-modal inbox-post-preview"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Publicación comentada"
         onClick={(event) => event.stopPropagation()}
       >
         <button type="button" className="review-modal__close" onClick={onClose} aria-label="Cerrar" data-escape-dismiss>
@@ -143,7 +148,7 @@ function CommentPostPreviewModal({
           </button>
         ) : null}
       </section>
-    </div>,
+    </ModalBackdrop>,
     document.body
   );
 }
@@ -164,7 +169,8 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
   const [pendingMessageId, setPendingMessageId] = useState<string | null>(null);
   const [activeMessageId, setActiveMessageId] = useState<string | null>(null);
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
-  const [replyDraft, setReplyDraft] = useState("");
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, ReplyDraft>>({});
+  const inFlightReplies = useRef(new Set<string>());
   const [isThreadMenuOpen, setIsThreadMenuOpen] = useState(false);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
@@ -229,8 +235,10 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
 
   useEffect(() => {
     let isMounted = true;
+    let requestNumber = 0;
 
     async function loadInbox(options?: { silent?: boolean }) {
+      const request = ++requestNumber;
       const silent = options?.silent ?? false;
       if (!silent) {
         setIsLoading(true);
@@ -242,19 +250,19 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
         fetchSentMessages(userId)
       ]);
 
-      if (!isMounted) {
+      if (!isMounted || request !== requestNumber) {
         return;
       }
 
       if (receivedResult.status === "fulfilled") {
         setReceived(receivedResult.value);
-      } else {
+      } else if (!silent) {
         setReceived([]);
       }
 
       if (sentResult.status === "fulfilled") {
         setSent(sentResult.value);
-      } else {
+      } else if (!silent) {
         setSent([]);
       }
 
@@ -266,9 +274,7 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
         setErrorMessage("No pude cargar tu inbox todavia.");
       }
 
-      if (!silent) {
-        setIsLoading(false);
-      }
+      setIsLoading(false);
     }
 
     function handleInboxUpdated(event: Event) {
@@ -436,9 +442,6 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
   }, [activeCommentId, category, commentNotifications]);
 
   useEffect(() => {
-    if (!activeMessage) {
-      setReplyDraft("");
-    }
     setIsThreadMenuOpen(false);
     setEditingEntryId(null);
     setEditDraft("");
@@ -938,59 +941,38 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
   }
 
   async function handleReplySubmit(message: RecommendationMessage, body: string) {
-    if (!body.trim()) {
-      return;
-    }
-
-    const recipientId =
-      userId === message.senderId ? message.recipientId : message.senderId;
-
     const trimmedBody = body.trim();
-    const optimisticId = `temp-${Date.now()}`;
-    const optimisticReply: RecommendationReply = {
-      id: optimisticId,
-      messageId: message.id,
-      senderId: userId,
-      recipientId,
-      readAt: null,
-      senderProfile: null,
-      body: trimmedBody,
-      createdAt: new Date().toISOString(),
-      createdAtLabel: "Ahora"
-    };
-
-    const appendOptimistic = (entries: RecommendationMessage[]) =>
-      entries.map((entry) =>
-        entry.id === message.id
-          ? { ...entry, replies: [...(entry.replies ?? []), optimisticReply] }
-          : entry
-      );
-    const removeOptimistic = (entries: RecommendationMessage[]) =>
-      entries.map((entry) =>
-        entry.id === message.id
-          ? { ...entry, replies: (entry.replies ?? []).filter((reply) => reply.id !== optimisticId) }
-          : entry
-      );
-
-    setReplyDraft("");
-    setReceived(appendOptimistic);
-    setSent(appendOptimistic);
+    const draft = replyDrafts[message.id];
+    if (!trimmedBody || inFlightReplies.current.has(message.id)) return;
+    const attempt = draft?.attempt ?? { key: createReplyRequestKey(), body: trimmedBody };
+    inFlightReplies.current.add(message.id);
+    setReplyDrafts((current) => ({ ...current, [message.id]: { text: body, status: "sending", attempt } }));
+    const recipientId = userId === message.senderId ? message.recipientId : message.senderId;
 
     try {
-      setPendingMessageId(message.id);
-      await sendRecommendationReply({
-        messageId: message.id,
-        senderId: userId,
-        recipientId,
-        body: trimmedBody
+      const stored = await sendRecommendationReply({
+        requestKey: attempt.key, messageId: message.id, senderId: userId, recipientId, body: attempt.body
       });
+      if (stored.removed) {
+        setReplyDrafts((current) => ({ ...current, [message.id]: { text: "", status: "removed" } }));
+        return;
+      }
+      const confirmed: RecommendationReply = {
+        id: stored.id, messageId: message.id, senderId: userId, recipientId,
+        readAt: null, senderProfile: null, body: stored.body, createdAt: stored.created_at, createdAtLabel: "Ahora"
+      };
+      const append = (entries: RecommendationMessage[]) => entries.map((entry) =>
+        entry.id === message.id && !entry.replies?.some((reply) => reply.id === stored.id)
+          ? { ...entry, replies: [...(entry.replies ?? []), confirmed] }
+          : entry
+      );
+      setReceived(append);
+      setSent(append);
+      setReplyDrafts((current) => ({ ...current, [message.id]: { text: "", status: "sent" } }));
     } catch {
-      setReceived(removeOptimistic);
-      setSent(removeOptimistic);
-      setReplyDraft(trimmedBody);
-      setErrorMessage("No pude mandar la respuesta.");
+      setReplyDrafts((current) => ({ ...current, [message.id]: { text: body, status: "failed", attempt } }));
     } finally {
-      setPendingMessageId(null);
+      inFlightReplies.current.delete(message.id);
     }
   }
 
@@ -1267,7 +1249,15 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
   function renderActiveMessage(message: RecommendationMessage) {
     const isSent = message.senderId === userId;
     const counterpart = isSent ? message.recipientProfile : message.senderProfile;
-    const isPending = pendingMessageId === message.id;
+    const draft = replyDrafts[message.id];
+    const replyDraft = draft?.text ?? "";
+    const isSending = draft?.status === "sending";
+    const isPending = pendingMessageId === message.id || isSending;
+    const replyStatus = isSending ? "Enviando mensaje…"
+      : draft?.status === "sent" ? "Mensaje enviado."
+      : draft?.status === "failed" ? "No pude confirmar el envío. Podés reintentar."
+      : draft?.status === "removed" ? "El mensaje se envió y después se eliminó."
+      : "";
     const conversation = [
       {
         id: `${message.id}-root`,
@@ -1527,15 +1517,23 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
         </div>
 
         <div className="inbox-thread-view__composer">
+          <p className="inbox-thread-view__reply-status" role="status">{replyStatus}</p>
           <div className="inbox-thread-view__composer-row">
             <input
               id="inbox-reply-composer"
               ref={composerRef}
               type="text"
               value={replyDraft}
-              onChange={(event) => setReplyDraft(event.target.value)}
+              readOnly={Boolean(draft?.attempt)}
+              onChange={(event) => {
+                const text = event.target.value;
+                setReplyDrafts((current) => ({
+                  ...current,
+                  [message.id]: current[message.id]?.attempt ? current[message.id] : { text }
+                }));
+              }}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey && !isImeConfirmingEnter(event.nativeEvent) && replyDraft.trim() && !isPending) {
+                if (event.key === "Enter" && !event.shiftKey && !isImeConfirmingEnter(event.nativeEvent) && replyDraft.trim() && !isSending) {
                   event.preventDefault();
                   void handleReplySubmit(message, replyDraft);
                 }
@@ -1545,12 +1543,16 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
             <button
               type="button"
               className="primary-button inbox-thread-view__send-button"
-              disabled={isPending || !replyDraft.trim()}
+              disabled={isSending || !replyDraft.trim()}
               onClick={() => void handleReplySubmit(message, replyDraft)}
-              aria-label={isPending ? "Enviando mensaje" : "Enviar mensaje"}
+              aria-label={isSending ? "Enviando mensaje" : draft?.status === "failed" ? "Reintentar envío" : "Enviar mensaje"}
             >
-              {isPending ? (
+              {isSending ? (
                 <span className="inbox-thread-view__send-pending">...</span>
+              ) : draft?.status === "failed" ? (
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 10a8 8 0 1 1 1 7M4 4v6h6" />
+                </svg>
               ) : (
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="m21 3-7.4 18-3.8-7.8L3 9.4 21 3Z" />

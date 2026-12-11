@@ -101,12 +101,9 @@ export function WelcomeOnboarding({ profile, onComplete }: WelcomeOnboardingProp
       <section className="welcome-onboarding__panel" role="dialog" aria-modal="true" aria-labelledby="welcome-onboarding-title">
         <div className="welcome-onboarding__content">
           <p className="section-eyebrow">Cinerian</p>
-          {/* Sin el paso de generos quedan dos: plataformas y a quien seguir. */}
-          <p className="welcome-onboarding__step">Paso 1 de 2</p>
-
-          <h1 id="welcome-onboarding-title">¿Dónde ves tus series y películas?</h1>
+          <h1 id="welcome-onboarding-title">Elegí tus plataformas</h1>
           <p className="welcome-onboarding__intro">
-            Elegí tus servicios para mostrarte contenido disponible en ellos.
+            Te vamos a mostrar películas y series disponibles en tus servicios.
           </p>
           {/*
             El resumen que antes intentaba dar el reordenamiento, pero sin mover
@@ -189,10 +186,6 @@ export function WelcomeOnboarding({ profile, onComplete }: WelcomeOnboardingProp
         </div>
 
         <footer className="welcome-onboarding__footer">
-          <div className="welcome-onboarding__progress" aria-label="Paso 1 de 2">
-            <span className="is-active" />
-            <span />
-          </div>
           <button
             type="button"
             className="welcome-onboarding__continue"

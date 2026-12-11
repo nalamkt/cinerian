@@ -1,5 +1,6 @@
-import { useEffect, useRef, type ReactNode, type TouchEvent } from "react";
+import { useRef, type ReactNode, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
+import { ModalBackdrop } from "./ModalBackdrop";
 
 type WatchlistSheetProps = {
   /** Nombre accesible del panel. */
@@ -27,16 +28,6 @@ export function WatchlistSheet({ label, onClose, children, className = "" }: Wat
   const panelRef = useRef<HTMLDivElement | null>(null);
   const dragStartY = useRef<number | null>(null);
   const dragOffset = useRef(0);
-
-  // Mientras esta abierto, lo de atras no scrollea.
-  useEffect(() => {
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    return () => {
-      document.body.style.overflow = previous;
-    };
-  }, []);
 
   function handleTouchStart(event: TouchEvent<HTMLDivElement>) {
     const panel = panelRef.current;
@@ -83,21 +74,10 @@ export function WatchlistSheet({ label, onClose, children, className = "" }: Wat
   }
 
   return createPortal(
-    <div className="watchlist-sheet">
-      {/* Escape lo maneja el handler global de App via `data-escape-dismiss`. */}
-      <button
-        type="button"
-        className="watchlist-sheet__backdrop"
-        aria-label="Cerrar"
-        data-escape-dismiss=""
-        onClick={onClose}
-      />
+    <ModalBackdrop className="watchlist-sheet" label={label} onClose={onClose}>
       <div
         ref={panelRef}
         className={`watchlist-sheet__panel ${className}`}
-        role="dialog"
-        aria-modal="true"
-        aria-label={label}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
@@ -106,7 +86,7 @@ export function WatchlistSheet({ label, onClose, children, className = "" }: Wat
         <span className="watchlist-sheet__handle" aria-hidden="true" />
         {children}
       </div>
-    </div>,
+    </ModalBackdrop>,
     document.body
   );
 }

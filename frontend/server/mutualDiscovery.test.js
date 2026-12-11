@@ -11,6 +11,16 @@ const { MutualDiscovery, PreviewTitles, comparableProfiles } = await vite.ssrLoa
 const { buildMutualPreview, sharedWatchlistKeys, sortPeopleByMutualCount } = await vite.ssrLoadModule("/src/lib/mutualWatchlist.ts");
 const { getAccessControl } = await vite.ssrLoadModule("/src/lib/access.ts");
 const { normalizeProfileVisibility, publicComparisonSections } = await vite.ssrLoadModule("/src/lib/auth.ts");
+const { buildWatchlistComparisonPath, requestedComparison } = await vite.ssrLoadModule("/src/lib/profileShare.ts");
+
+test("Ver todo abre los guardados compartidos sin cambiar la comparación normal de perfiles", () => {
+  const link = new URL(buildWatchlistComparisonPath("Ana"), "https://example.test");
+  assert.equal(link.pathname, "/u/ana");
+  assert.equal(link.searchParams.get("tab"), "mutual-likes");
+  assert.equal(requestedComparison(link.search), "watchlist");
+  assert.equal(requestedComparison("?tab=mutual-likes"), "watched");
+  assert.equal(requestedComparison("?compare=watchlist"), "watched");
+});
 
 const person = (id, name, showWatchlist = true) => ({
   id,

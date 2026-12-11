@@ -5,6 +5,7 @@ import { fetchFollowingUserIds } from "../lib/follows";
 import { sendRecommendationMessage } from "../lib/inbox";
 import { copyMediaLink } from "../lib/share";
 import type { DiscoveryItem } from "../types";
+import { ModalBackdrop } from "./ModalBackdrop";
 
 type SendRecommendationModalProps = {
   userId: string;
@@ -25,17 +26,7 @@ export function SendRecommendationModal({
   const [isSendingTo, setIsSendingTo] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [shareLabel, setShareLabel] = useState("Compartir link");
-  const dialogRef = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!item || !dialog) return;
-
-    if (!dialog.open) dialog.showModal();
-    return () => {
-      if (dialog.open) dialog.close();
-    };
-  }, [item]);
+  const sendingRef = useRef(false);
 
   useEffect(() => {
     if (!item) {
@@ -86,10 +77,11 @@ export function SendRecommendationModal({
   }, [profiles.length]);
 
   async function handleSend(profile: Profile) {
-    if (!item) {
+    if (!item || sendingRef.current) {
       return;
     }
 
+    sendingRef.current = true;
     try {
       setIsSendingTo(profile.id);
       setStatus(null);
@@ -104,6 +96,7 @@ export function SendRecommendationModal({
     } catch {
       setStatus("No pude mandar esta recomendacion.");
     } finally {
+      sendingRef.current = false;
       setIsSendingTo(null);
     }
   }
@@ -123,17 +116,10 @@ export function SendRecommendationModal({
   }
 
   return createPortal(
-    <dialog
-      ref={dialogRef}
+    <ModalBackdrop
       className="send-modal__dialog"
-      aria-label={`Enviar ${item.title}`}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+      label={`Enviar ${item.title}`}
+      onClose={onClose}
     >
       <div className="send-modal">
         <div className="send-modal__header">
@@ -198,7 +184,7 @@ export function SendRecommendationModal({
 
         {status ? <div className="inline-status">{status}</div> : null}
       </div>
-    </dialog>,
+    </ModalBackdrop>,
     document.body
   );
 }

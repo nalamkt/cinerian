@@ -98,10 +98,10 @@ test("los eventos de guardar, Viendo y filtros se emiten despues del guardado ex
   const watching = await readFile(new URL("../src/lib/auth.ts", import.meta.url), "utf8");
   const discover = await readFile(new URL("../src/components/RecommendationPanel.tsx", import.meta.url), "utf8");
   const saveReaction = reactions.slice(reactions.indexOf("export async function saveStoredReaction"));
-  const saveWatching = watching.slice(watching.indexOf("export async function saveCurrentWatchingEntries"));
+  const saveWatching = watching.slice(watching.indexOf("export async function changeCurrentWatching"));
   const saveFilters = discover.slice(discover.indexOf("async function persistFilters"));
   assert.ok(saveReaction.indexOf("else if (upsertError)") < saveReaction.indexOf('eventName: "title_saved"'));
-  assert.ok(saveWatching.indexOf("if (error || !data)") < saveWatching.indexOf('eventName: "watching_title_added"'));
+  assert.match(saveWatching, /if \(!updated\.data\) continue;[\s\S]*eventName: "watching_title_added"/);
   assert.ok(saveFilters.indexOf("await saveDiscoverFilters(userId, next)") < saveFilters.indexOf('eventName: "discover_filters_applied"'));
 });
 

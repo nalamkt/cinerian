@@ -1,5 +1,6 @@
-import { useEffect, useRef, type TouchEvent as ReactTouchEvent } from "react";
+import { useRef, type TouchEvent as ReactTouchEvent } from "react";
 import { createPortal } from "react-dom";
+import { ModalBackdrop } from "./ModalBackdrop";
 
 const SWIPE_CLOSE_PX = 60;
 
@@ -9,25 +10,8 @@ const SWIPE_CLOSE_PX = 60;
   película ni abren la ficha.
 */
 export function DiscoverSynopsisSheet({ open, text, onClose }: { open: boolean; text: string; onClose: () => void }) {
-  const closeRef = useRef<HTMLButtonElement>(null);
   const textRef = useRef<HTMLParagraphElement>(null);
   const touchStartRef = useRef<number | null>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
-  useEffect(() => {
-    if (!open) return;
-    const returnFocusTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    closeRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCloseRef.current();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      returnFocusTo?.focus();
-    };
-  }, [open]);
 
   if (!open || typeof document === "undefined") return null;
 
@@ -45,24 +29,20 @@ export function DiscoverSynopsisSheet({ open, text, onClose }: { open: boolean; 
   }
 
   return createPortal(
-    <div className="discover-synopsis-sheet">
-      <button type="button" className="discover-synopsis-sheet__backdrop" aria-label="Cerrar sinopsis" tabIndex={-1} onClick={onClose} />
+    <ModalBackdrop className="discover-synopsis-sheet" label="Sinopsis" onClose={onClose}>
       <div
         className="discover-synopsis-sheet__panel"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="discover-synopsis-title"
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
       >
         <span className="discover-synopsis-sheet__handle" aria-hidden="true" />
-        <button ref={closeRef} type="button" className="discover-synopsis-sheet__close" aria-label="Cerrar sinopsis" onClick={onClose}>
+        <button type="button" className="discover-synopsis-sheet__close" aria-label="Cerrar sinopsis" onClick={onClose}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
         <p id="discover-synopsis-title" className="discover-synopsis-sheet__label">Sinopsis</p>
         <p ref={textRef} className="discover-synopsis-sheet__text">{text}</p>
       </div>
-    </div>,
+    </ModalBackdrop>,
     document.body
   );
 }

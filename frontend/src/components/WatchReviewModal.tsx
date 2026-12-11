@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { ModalBackdrop } from "./ModalBackdrop";
 import type { RatedReaction } from "../lib/reactions";
 import type { DiscoveryItem } from "../types";
 
@@ -56,23 +57,6 @@ export function WatchReviewModal({
     setIsCommentOpen(false);
   }, [item, initialReaction]);
 
-  useEffect(() => {
-    if (!item || typeof document === "undefined") {
-      return;
-    }
-
-    const previousOverflow = document.body.style.overflow;
-    const previousScrollY = window.scrollY;
-    document.body.style.overflow = "hidden";
-
-    // Ancla al top del viewport para que el modal (que es fixed al centro)
-    // quede siempre a la vista, sin importar el scroll previo de la pagina.
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.scrollTo(0, previousScrollY);
-    };
-  }, [item]);
-
   if (!item || typeof document === "undefined") {
     return null;
   }
@@ -80,16 +64,13 @@ export function WatchReviewModal({
   const hasComment = comment.trim().length > 0;
 
   return createPortal(
-    <div
+    <ModalBackdrop
       className={`review-modal__backdrop${topAlignedOnMobile ? " review-modal__backdrop--top-mobile" : ""}`}
-      role="presentation"
-      onClick={onClose}
+      label={`Qué te pareció ${item.title}`}
+      onClose={onClose}
     >
       <div
         className="review-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Que te parecio ${item.title}`}
         onClick={(event) => event.stopPropagation()}
       >
         <button type="button" className="review-modal__close" onClick={onClose} aria-label="Cerrar" data-escape-dismiss>
@@ -169,7 +150,7 @@ export function WatchReviewModal({
           </button>
         </div>
       </div>
-    </div>,
+    </ModalBackdrop>,
     document.body
   );
 }

@@ -853,7 +853,7 @@ function uniqueTalentCredits(credits: TalentCredit[]): TalentCredit[] {
   });
 }
 
-export async function searchTitles(query: string): Promise<DiscoveryItem[]> {
+export async function searchTitles(query: string, signal?: AbortSignal): Promise<DiscoveryItem[]> {
   if (!query.trim()) {
     return [];
   }
@@ -869,7 +869,7 @@ export async function searchTitles(query: string): Promise<DiscoveryItem[]> {
   url.searchParams.set("include_adult", "false");
   url.searchParams.set("language", "es-MX");
 
-  const response = await fetch(url.toString());
+  const response = await fetch(url.toString(), { signal });
   if (!response.ok) {
     throw new Error(`TMDB respondio ${response.status}`);
   }

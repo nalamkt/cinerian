@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import { ModalBackdrop } from "./ModalBackdrop";
 import { useMediaDetails } from "./MediaDetailsModal";
 import { getTalentDetails } from "../lib/tmdb";
 import {
@@ -288,10 +289,10 @@ export function TalentDetailsModal({
   }
 
   const modal = (
-    <div
+    <ModalBackdrop
       className={`media-modal__backdrop media-modal__backdrop--talent ${aboveMedia ? "is-above-media" : ""}`}
-      role="presentation"
-      onClick={handleClose}
+      label={`Ficha de ${item.name}`}
+      onClose={handleClose}
     >
       <div
         className="media-modal__frame media-modal__frame--talent"
@@ -492,7 +493,7 @@ export function TalentDetailsModal({
           </div>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 
   return createPortal(modal, document.body);

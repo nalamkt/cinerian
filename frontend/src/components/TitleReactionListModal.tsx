@@ -5,6 +5,7 @@ import { buildSharedProfilePath } from "../lib/profileShare";
 import { fetchTitleReactionUsers, type RatedReaction } from "../lib/reactions";
 import type { DiscoveryItem } from "../types";
 import { getRatedReactionLabel, RatedReactionIcon } from "./RatedReactionIcon";
+import { ModalBackdrop } from "./ModalBackdrop";
 
 type PositiveReaction = Extract<RatedReaction, "liked" | "superliked">;
 
@@ -191,12 +192,9 @@ export function TitleReactionListModal({
   const heading = reaction === "superliked" ? "A quienes les encantó" : "A quienes les gustó";
 
   return (
-    <div className="title-reactions__backdrop" role="presentation" onClick={onClose}>
+    <ModalBackdrop className="title-reactions__backdrop" label={heading} onClose={onClose}>
       <section
         className="title-reactions"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="title-reactions-title"
         onClick={(event) => event.stopPropagation()}
       >
         <button
@@ -291,6 +289,6 @@ export function TitleReactionListModal({
           </button>
         ) : null}
       </section>
-    </div>
+    </ModalBackdrop>
   );
 }

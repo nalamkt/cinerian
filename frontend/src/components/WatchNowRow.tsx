@@ -17,6 +17,13 @@ type WatchNowRowProps = {
 /** Cuantos logos entran antes de resumir el resto en "+N". */
 const COMPACT_LIMIT = 3;
 
+function ProviderIcon({ provider }: { provider: WatchProvider }) {
+  const [failedUrl, setFailedUrl] = useState<string>();
+  return provider.logoUrl && provider.logoUrl !== failedUrl
+    ? <img src={provider.logoUrl} alt="" loading="lazy" onError={() => setFailedUrl(provider.logoUrl ?? undefined)} />
+    : <span className="watch-now__fallback" aria-hidden="true">{provider.name.slice(0, 2).toUpperCase()}</span>;
+}
+
 /**
  * TMDB lista la misma marca varias veces ("Apple TV+" y "Apple TV Plus Amazon
  * Channel", "Netflix" y "Netflix Standard with Ads"). En una tarjeta chica eso
@@ -103,6 +110,7 @@ export function WatchNowRow({ item, preferredProviderIds, limit = COMPACT_LIMIT 
           key={provider.id}
           className={`watch-now__platform ${isMine ? "is-mine" : ""}`}
           href={provider.url}
+          aria-label={isMine ? `${provider.name}: incluida en tus plataformas` : `Buscar ${item.title} en ${provider.name}`}
           target="_blank"
           rel="noreferrer"
           title={
@@ -111,11 +119,7 @@ export function WatchNowRow({ item, preferredProviderIds, limit = COMPACT_LIMIT 
               : `Buscar ${item.title} en ${provider.name}`
           }
         >
-          {provider.logoUrl ? (
-            <img src={provider.logoUrl} alt={provider.name} loading="lazy" />
-          ) : (
-            <span className="watch-now__fallback">{provider.name.slice(0, 2).toUpperCase()}</span>
-          )}
+          <ProviderIcon provider={provider} />
         </a>
       ))}
 

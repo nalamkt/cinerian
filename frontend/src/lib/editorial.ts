@@ -10,27 +10,27 @@ import type {
 export const EDITORIAL_PREFERENCES_UPDATED_EVENT = "cinerian:editorial-preferences-updated";
 
 export const EDITORIAL_TOPIC_OPTIONS: Array<{ id: EditorialTopic; label: string; description: string }> = [
-  { id: "movies", label: "Cine", description: "Noticias de peliculas, autores y rodajes." },
+  { id: "movies", label: "Cine", description: "Noticias de películas, autores y rodajes." },
   { id: "series", label: "Series", description: "Streaming, temporadas, renovaciones y finales." },
   { id: "releases", label: "Estrenos", description: "Lanzamientos en cines y plataformas." },
-  { id: "trailers", label: "Trailers", description: "Avances, teasers y primeros vistazos." },
+  { id: "trailers", label: "Tráilers", description: "Avances y primeros vistazos." },
   { id: "awards", label: "Premios / Festivales", description: "Oscar, Cannes, Venecia, Goya y más." },
   { id: "casting", label: "Casting / Anuncios", description: "Fichajes, rodajes y nuevos proyectos." },
-  { id: "mainstream", label: "Mainstream / Franquicias", description: "Marvel, sagas, blockbusters y fenómenos." },
+  { id: "mainstream", label: "Grandes estrenos y sagas", description: "Franquicias y éxitos de taquilla." },
   { id: "auteur", label: "Cine de autor", description: "Directores, festivales y miradas más cinéfilas." }
 ];
 
 export const EDITORIAL_GENRE_OPTIONS: Array<{ id: EditorialGenre; label: string }> = [
-  { id: "action", label: "Accion" },
-  { id: "animation", label: "Animacion / Anime" },
+  { id: "action", label: "Acción" },
+  { id: "animation", label: "Animación / Anime" },
   { id: "comedy", label: "Comedia" },
   { id: "documentary", label: "Documental" },
   { id: "drama", label: "Drama" },
-  { id: "fantasy", label: "Fantasia" },
+  { id: "fantasy", label: "Fantasía" },
   { id: "horror", label: "Terror" },
   { id: "romance", label: "Romance" },
-  { id: "scifi", label: "Sci-fi" },
-  { id: "thriller", label: "Thriller" }
+  { id: "scifi", label: "Ciencia ficción" },
+  { id: "thriller", label: "Suspenso" }
 ];
 
 type UserNewsPreferencesRow = {

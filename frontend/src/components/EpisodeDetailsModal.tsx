@@ -7,6 +7,7 @@ import {
   subscribeToWatchedEpisodes
 } from "../lib/episodeWatched";
 import type { EpisodeReference, EpisodeSummary } from "../types";
+import { ModalBackdrop } from "./ModalBackdrop";
 
 type EpisodeDetailsModalProps = {
   reference: EpisodeReference | null;
@@ -99,15 +100,10 @@ export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetai
   }
 
   return (
-    <div
+    <ModalBackdrop
       className="media-modal__backdrop episode-modal__backdrop"
-      role="presentation"
-      onClick={onClose}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
+      label="Detalle del episodio"
+      onClose={onClose}
     >
       <div
         className="media-modal__frame"
@@ -120,8 +116,6 @@ export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetai
       >
         <div
           className="media-modal__panel episode-modal__panel"
-          role="dialog"
-          aria-modal="true"
           onClick={(event) => {
             if (event.target === event.currentTarget) {
               onClose();
@@ -193,6 +187,6 @@ export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetai
           </div>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

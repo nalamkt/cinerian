@@ -1,4 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
+import { ModalBackdrop } from "./ModalBackdrop";
+import { FilterHeader, FilterFooter } from "./FilterControls";
 import { CONTENT_TYPE_LABEL } from "../lib/discoverFilters";
 import { DISCOVER_GENRES } from "../lib/discoverTaxonomy";
 import { getOriginalLanguageCatalog, getProviderCatalog, NO_FILTERS, type DiscoverFilters, type ProviderOption } from "../lib/tmdb";
@@ -8,6 +10,7 @@ type DiscoverFiltersModalProps = {
   isOpen: boolean;
   filters: DiscoverFilters;
   isSaving?: boolean;
+  saveError?: string | null;
   onClose: () => void;
   onApply: (filters: DiscoverFilters) => void;
 };
@@ -26,6 +29,7 @@ export function DiscoverFiltersModal({
   isOpen,
   filters,
   isSaving = false,
+  saveError,
   onClose,
   onApply
 }: DiscoverFiltersModalProps) {
@@ -116,20 +120,12 @@ export function DiscoverFiltersModal({
   }
 
   return (
-    <div className="filters-modal__backdrop" role="presentation" onClick={onClose}>
+    <ModalBackdrop className="filters-modal__backdrop" label="Filtros de Descubrí" onClose={onClose}>
       <div
         className="filters-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Filtros de Descubri"
         onClick={(event) => event.stopPropagation()}
       >
-        <button type="button" className="filters-modal__close" onClick={onClose} aria-label="Cerrar" data-escape-dismiss>
-          ×
-        </button>
-
-        <h3 className="filters-modal__title">Filtros</h3>
-        <p className="filters-modal__sub">Se guardan para la próxima vez que entres.</p>
+        <FilterHeader onClose={onClose} description="Se guardan para la próxima vez que entres." />
 
         <div className="filters-modal__body">
         <div className="filters-group">
@@ -246,25 +242,11 @@ export function DiscoverFiltersModal({
         </div>
         </div>
 
-        <div className="filters-modal__foot">
-          <button
-            type="button"
-            className="filters-modal__clear"
-            onClick={() => setDraft({ ...NO_FILTERS, providerIds: [], genreIds: [], originalLanguages: [] })}
-            disabled={isSaving}
-          >
-            Limpiar filtros
-          </button>
-          <button
-            type="button"
-            className="primary-button"
-            onClick={() => onApply(draft)}
-            disabled={isSaving}
-          >
-            {isSaving ? "Guardando…" : "Listo"}
-          </button>
-        </div>
+        {saveError ? <p className="inline-status" role="alert">{saveError}</p> : null}
+        <FilterFooter confirmLabel="Listo" busy={isSaving}
+          onClear={() => setDraft({ ...NO_FILTERS, providerIds: [], genreIds: [], originalLanguages: [] })}
+          onConfirm={() => onApply(draft)} />
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

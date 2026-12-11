@@ -41,8 +41,8 @@ export function EditorialPreferencesPicker({
     <div className={`editorial-picker ${compact ? "is-compact" : ""}`}>
       <div className="editorial-picker__section">
         <div className="editorial-picker__copy">
-          <strong>Que queres ver en tu radar</strong>
-          <p>Activa las capas editoriales que queres mezclar con tu feed social.</p>
+          <strong>Temas de tu radar</strong>
+          <p>Podés elegir más de uno.</p>
         </div>
 
         <div className="editorial-picker__grid">
@@ -54,6 +54,7 @@ export function EditorialPreferencesPicker({
                 key={option.id}
                 type="button"
                 className={`editorial-picker__card ${isActive ? "is-active" : ""}`}
+                aria-pressed={isActive}
                 onClick={() => toggleTopic(option.id)}
               >
                 <strong>{option.label}</strong>
@@ -66,8 +67,8 @@ export function EditorialPreferencesPicker({
 
       <div className="editorial-picker__section">
         <div className="editorial-picker__copy">
-          <strong>Generos opcionales</strong>
-          <p>Sirven para afinar el radar cuando haya suficiente variedad en noticias.</p>
+          <strong>Géneros opcionales</strong>
+          <p>Elegí los que más te interesan para afinar tu selección.</p>
         </div>
 
         <div className="profile-editor__chips editorial-picker__chips">
@@ -79,6 +80,7 @@ export function EditorialPreferencesPicker({
                 key={option.id}
                 type="button"
                 className={`profile-editor__chip ${isActive ? "is-active" : ""}`}
+                aria-pressed={isActive}
                 onClick={() => toggleGenre(option.id)}
               >
                 {option.label}

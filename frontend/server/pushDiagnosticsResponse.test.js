@@ -73,6 +73,16 @@ test("renderiza preferencias completas sin diagnóstico", async () => {
   }
 });
 
+test("el permiso no confirma la suscripción ni el vínculo con la cuenta", async () => {
+  const { notificationStatusCopy } = await vite.ssrLoadModule("/src/components/NotificationPreferences.tsx");
+  const connected = { permission: "granted", hasSubscription: true, linkedToAccount: true };
+  assert.match(notificationStatusCopy("subscribed", connected), /activas/);
+  for (const missing of [{ hasSubscription: false }, { linkedToAccount: false }, { permission: "default" }]) {
+    assert.match(notificationStatusCopy("subscribed", { ...connected, ...missing }), /Falta confirmar/);
+  }
+  assert.match(notificationStatusCopy("subscribed", { ...connected, permission: "denied" }), /bloqueadas/);
+});
+
 test("solo ofrece activación con soporte real y gesto del usuario", async () => {
   const { canActivateNotificationConnection } = await vite.ssrLoadModule("/src/components/useNotificationConnection.ts");
   const ready = { status: "ready", permission: "default", hasSubscription: false, linkedToAccount: false };

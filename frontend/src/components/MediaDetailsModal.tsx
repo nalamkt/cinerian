@@ -6,7 +6,8 @@ import { TalentDetailsModal } from "./TalentDetailsModal";
 import { TitleReactionListModal } from "./TitleReactionListModal";
 import { WatchReviewModal } from "./WatchReviewModal";
 import { getRatedReactionLabel, RatedReactionIcon } from "./RatedReactionIcon";
-import { fetchProfileSummaries, saveCurrentWatchingEntries, type Profile, type ProfileSummary } from "../lib/auth";
+import { fetchProfileSummaries, changeCurrentWatching, type Profile, type ProfileSummary } from "../lib/auth";
+import { ModalBackdrop } from "./ModalBackdrop";
 import { createFeedPost, fetchFeedPosts, removeFeedEvent } from "../lib/feed";
 import { fetchFollowingUserIds } from "../lib/follows";
 import { getProviderSearchUrl } from "../lib/providerLinks";
@@ -674,8 +675,6 @@ export function MediaDetailsSheet({
     <div
       className={`media-modal ${publicMode ? "media-modal--public" : ""}${details?.backdropUrl ? " media-modal--has-backdrop" : ""}`}
       style={toolbarBackdropStyle}
-      role="dialog"
-      aria-modal={!publicMode}
     >
       {renderToolbar()}
 
@@ -702,7 +701,7 @@ export function MediaDetailsSheet({
             <div className="media-modal__hero-inner">
               <img src={details.posterUrl} alt={details.title} className="media-modal__poster" />
               <div className="media-modal__hero-copy">
-                <h2>{details.title}</h2>
+                {publicMode ? <h1>{details.title}</h1> : <h2>{details.title}</h2>}
                 <p className="media-modal__meta">
                   {details.year}
                   {details.runtimeLabel ? ` • ${details.runtimeLabel}` : ""}
@@ -1202,10 +1201,9 @@ function MediaDetailsModal({
     try {
       setIsWatchingBusy(true);
       setWatchingMessage(null);
-      const nextProfile = await saveCurrentWatchingEntries(profile.id, [
-        { tmdbId: item.id, mediaType: "tv", addedAt: new Date().toISOString() },
-        ...profile.current_watching
-      ], profile.current_watching);
+      const { profile: nextProfile } = await changeCurrentWatching(profile.id, {
+        add: { tmdbId: item.id, mediaType: "tv", addedAt: new Date().toISOString() }
+      });
       onProfileUpdated(nextProfile);
     } catch {
       setWatchingMessage("No pudimos agregar esta serie a Viendo. Probá de nuevo.");
@@ -1460,15 +1458,10 @@ function MediaDetailsModal({
   }
 
   return (
-    <div
+    <ModalBackdrop
       className="media-modal__backdrop"
-      role="presentation"
-      onClick={onClose}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
+      label={`Detalles de ${item.title}`}
+      onClose={onClose}
     >
       <div
         className="media-modal__frame"
@@ -1569,7 +1562,7 @@ function MediaDetailsModal({
           />
         ) : null}
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -1667,7 +1660,7 @@ export function SharedMediaLanding({ item }: { item: MediaReference }) {
         target="_blank"
         rel="noreferrer"
       >
-        Link publico
+        Enlace público
       </a>
     </>
   ) : null;

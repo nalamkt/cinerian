@@ -34,7 +34,7 @@ test("Enter de composición no envía ni guarda prematuramente en Inbox", () => 
   assert.equal(isImeConfirmingEnter({ isComposing: false, keyCode: 229 }), true);
   assert.equal(isImeConfirmingEnter({ isComposing: false, keyCode: 13 }), false);
   assert.match(inbox, /event\.key === "Enter" && !event\.shiftKey && !isImeConfirmingEnter\(event\.nativeEvent\)[\s\S]*?handleSaveEdit/);
-  assert.match(inbox, /event\.key === "Enter" && !event\.shiftKey && !isImeConfirmingEnter\(event\.nativeEvent\) && replyDraft\.trim\(\) && !isPending[\s\S]*?handleReplySubmit/);
+  assert.match(inbox, /event\.key === "Enter" && !event\.shiftKey && !isImeConfirmingEnter\(event\.nativeEvent\) && replyDraft\.trim\(\) && !isSending[\s\S]*?handleReplySubmit/);
 });
 
 test("viewport permite zoom y conserva las áreas seguras", () => {

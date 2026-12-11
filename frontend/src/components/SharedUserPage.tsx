@@ -10,14 +10,6 @@ export function SharedUserPage({ username }: { username: string }) {
           <a href="/" className="shared-media-page__brand" aria-label="Abrir Cinerian">
             <CinerianLogo className="shared-media-page__logo" />
           </a>
-          <div className="shared-media-page__copy">
-            <p className="section-eyebrow">Perfil compartido desde Cinerian</p>
-            <h1>Perfil publico cineriano</h1>
-            <p>
-              Este perfil vive afuera del login para que puedas compartir actividad, gustos y
-              recomendaciones con cualquiera.
-            </p>
-          </div>
         </header>
 
         <MediaDetailsProvider>

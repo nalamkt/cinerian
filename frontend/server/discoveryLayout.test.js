@@ -81,7 +81,7 @@ test("tráilers desktop muestra sinopsis completa y controles compactos sin ayud
 
 test("Watchlist compacta y En común usan la superficie compartida", () => {
   assert.match(styles, /\.workspace-content \.profile-panel \{[^}]*background: none;/);
-  assert.match(styles, /\.profile-panel--watchlist \.profile-grid--library \{\s*grid-template-columns: repeat\(6, minmax\(0, 1fr\)\);/);
+  assert.match(styles, /\.profile-panel \.profile-grid--library \{\s*grid-template-columns: repeat\(6, minmax\(0, 1fr\)\);/);
   assert.match(styles, /\.profile-panel--watchlist \.title-card__poster \{ object-fit: contain; \}/);
   const mutual = styles.match(/\.mutual-discovery \{([^}]*)\}/)?.[1] ?? "";
   assert.match(mutual, /background: rgba\(/);

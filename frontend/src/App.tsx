@@ -17,7 +17,7 @@ import { getAccessControl, isAppView, type AppView } from "./lib/access";
 import type { ActivityTarget } from "./lib/activity";
 import { MAIN_NAV_ITEMS, MOBILE_NAV_ITEMS, requestedApbView, resolveApbView } from "./lib/apbNavigation";
 import { recordAppActivity, trackProductEvent } from "./lib/analytics";
-import { signOut } from "./lib/auth";
+import { readCurrentWatching, signOut, WATCHING_UPDATED_KEY } from "./lib/auth";
 import { fetchDiscoverFilters } from "./lib/discoverFilters";
 import { clearDiscoveryQueues } from "./lib/discoveryQueue";
 import type { DiscoverFilters } from "./lib/tmdb";
@@ -28,11 +28,12 @@ import { clearOneSignalUser, identifyOneSignalUser } from "./lib/oneSignal";
 import { recordNotificationActivity } from "./lib/pushNotifications";
 import {
   buildSharedProfilePath,
+  buildWatchlistComparisonPath,
   parseSharedProfilePath,
   shareProfileLink
 } from "./lib/profileShare";
 import { hasSupabaseEnv, supabase } from "./lib/supabase";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Profile } from "./lib/auth";
 
 const FeedPanel = lazy(() => import("./components/FeedPanel").then((module) => ({ default: module.FeedPanel })));
@@ -146,6 +147,9 @@ export default function App() {
   const [isSearchBrowsing, setIsSearchBrowsing] = useState(false);
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
   const searchReturnRef = useRef<{ view: AppView; profileRoute: { userId?: string; username: string } | null; url: string } | null>(null);
+  const searchPosition = useRef<{ y: number; key?: string; top?: number } | null>(null);
+  const searchTrigger = useRef<HTMLButtonElement>(null);
+  const restoreSearchPosition = useRef(false);
   const [inboxTarget, setInboxTarget] = useState<{ target: ActivityTarget; key: number } | null>(null);
   const activityContainerRef = useRef<HTMLDivElement>(null);
   const activityButtonRef = useRef<HTMLButtonElement>(null);
@@ -229,6 +233,9 @@ export default function App() {
         return;
       }
 
+      // El diálogo nativo recibe cancel; no cerrar un popup inerte detrás de él.
+      if (document.querySelector("dialog:modal")) return;
+
       const dismissControls = Array.from(
         document.querySelectorAll<HTMLButtonElement>("[data-escape-dismiss]")
       ).filter((control) => {
@@ -284,6 +291,29 @@ export default function App() {
   useEffect(() => {
     setLocalProfile(profile);
   }, [profile]);
+
+  useEffect(() => {
+    if (!sessionUserId) return;
+    const userId = sessionUserId;
+    let generation = 0;
+    async function refreshWatching(event: StorageEvent) {
+      if (event.key !== WATCHING_UPDATED_KEY + userId) return;
+      const request = ++generation;
+      try {
+        const entries = await readCurrentWatching(userId);
+        if (request === generation) {
+          setLocalProfile((current) => current?.id === sessionUserId ? { ...current, current_watching: entries } : current);
+        }
+      } catch {
+        // A failed refresh never replaces the last confirmed list.
+      }
+    }
+    window.addEventListener("storage", refreshWatching);
+    return () => {
+      generation += 1;
+      window.removeEventListener("storage", refreshWatching);
+    };
+  }, [sessionUserId]);
 
   useEffect(() => {
     if (isLoading) {
@@ -428,6 +458,9 @@ export default function App() {
       if (window.location.pathname !== "/") {
         window.history.replaceState({}, "", "/");
       }
+    } else {
+      restoredActiveViewUserRef.current = userId;
+      setIsActiveViewRestored(true);
     }
 
     async function checkOnboarding() {
@@ -807,12 +840,30 @@ export default function App() {
 
   function handleCompareUser(profileRef: { userId: string; username: string }) {
     handleOpenUserProfile(profileRef);
-    window.history.replaceState({}, "", `${buildSharedProfilePath(profileRef.username)}?tab=mutual-likes`);
+    window.history.replaceState({}, "", buildWatchlistComparisonPath(profileRef.username));
   }
+
+  useLayoutEffect(() => {
+    if (isGlobalSearchOpen || !restoreSearchPosition.current) return;
+    restoreSearchPosition.current = false;
+    const position = searchPosition.current;
+    searchPosition.current = null;
+    searchTrigger.current?.focus({ preventScroll: true });
+    if (!position) return;
+    const card = position.key && document.querySelector<HTMLElement>(`[data-library-key="${CSS.escape(position.key)}"]`);
+    const y = card && card.offsetWidth && position.top !== undefined
+      ? window.scrollY + card.getBoundingClientRect().top - position.top
+      : position.y;
+    window.scrollTo({ top: y, behavior: "instant" });
+  }, [isGlobalSearchOpen]);
 
   function openGlobalSearch() {
     if (!canSearch) return;
     if (!isGlobalSearchOpen) {
+      const top = searchTrigger.current?.closest("header")?.getBoundingClientRect().bottom ?? 0;
+      const card = Array.from(document.querySelectorAll<HTMLElement>(".workspace-content [data-library-key]"))
+        .find((el) => el.getBoundingClientRect().bottom > top);
+      searchPosition.current = { y: window.scrollY, key: card?.dataset.libraryKey, top: card?.getBoundingClientRect().top };
       searchReturnRef.current = {
         view: activeView,
         profileRoute: selectedProfileRoute,
@@ -842,6 +893,7 @@ export default function App() {
     const previous = searchReturnRef.current;
     searchReturnRef.current = null;
     if (!previous) return;
+    restoreSearchPosition.current = true;
     setActiveView(previous.view);
     setSelectedProfileRoute(previous.profileRoute);
     if (`${window.location.pathname}${window.location.search}` !== previous.url) {
@@ -947,8 +999,8 @@ export default function App() {
             viewerUserId={session!.user.id}
             profile={localProfile}
             isOwnProfile
-            watchingOnly={activeView === "watching"}
-            watchlistOnly={activeView === "watchlist"}
+            watchingOnly={(isGlobalSearchOpen ? searchReturnRef.current?.view : activeView) === "watching"}
+            watchlistOnly={(isGlobalSearchOpen ? searchReturnRef.current?.view : activeView) === "watchlist"}
             headerAction={ownProfileAction}
             profileMessage="Tu perfil publico va juntando automaticamente lo que marcaste como visto, guardaste en Watchlist y recomendaste en Cinerian."
             onProfileUpdated={setLocalProfile}
@@ -1090,7 +1142,7 @@ export default function App() {
             {/* En desktop, el buscador abierto se dibuja acá (SearchPanel lo monta con un portal). */}
             {canSearch ? <div className="app-topbar__search-slot" id="app-topbar-search-slot" /> : null}
             {canSearch ? (
-              <button type="button" className="app-topbar__search-trigger" onClick={openGlobalSearch} aria-label="Abrir búsqueda global" aria-expanded={isGlobalSearchOpen}>
+              <button ref={searchTrigger} type="button" className="app-topbar__search-trigger" onClick={openGlobalSearch} aria-label="Abrir búsqueda global" aria-expanded={isGlobalSearchOpen}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
               </button>
             ) : null}

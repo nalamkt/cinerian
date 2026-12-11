@@ -628,58 +628,52 @@ export async function deleteCommentNotification(input: { notificationId: string;
   dispatchInboxUpdate(input.userId);
 }
 
+export function createReplyRequestKey() {
+  // getRandomValues is also available when developing on a LAN over HTTP.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+type ReplyReceipt =
+  | { id: string; removed: true; inserted: false }
+  | { id: string; removed: false; inserted: boolean; created_at: string; body: string };
+
+function isReplyReceipt(value: unknown): value is ReplyReceipt {
+  if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string" ||
+      !("removed" in value) || !("inserted" in value)) return false;
+  if (value.removed === true) return value.inserted === false;
+  return value.removed === false && typeof value.inserted === "boolean" &&
+    "created_at" in value && typeof value.created_at === "string" &&
+    "body" in value && typeof value.body === "string";
+}
+
 export async function sendRecommendationReply(input: {
+  requestKey: string;
   messageId: string;
   senderId: string;
   body: string;
   recipientId: string;
 }) {
-  if (!supabase) {
-    return;
+  if (!supabase) throw new Error("Supabase no esta configurado.");
+
+  const { data, error } = await supabase.rpc("send_recommendation_reply_once", {
+    p_message_id: input.messageId,
+    p_expected_sender: input.senderId,
+    p_request_key: input.requestKey,
+    p_body: input.body.trim()
+  });
+
+  // Even an unavailable RPC does not prove an earlier attempt did not commit.
+  if (error || !isReplyReceipt(data)) throw error ?? new Error("No pude confirmar el envío.");
+  if (data.inserted) {
+    void queueInboxPushNotification({ type: "reply", replyId: data.id });
   }
-
-  let replyId: string | null = null;
-  const primaryResult = await supabase
-    .from("recommendation_message_replies")
-    .insert({
-      message_id: input.messageId,
-      sender_id: input.senderId,
-      recipient_id: input.recipientId,
-      body: input.body.trim()
-    })
-    .select("id")
-    .single();
-
-  if (primaryResult.error) {
-    if (!isMissingReplyActivityColumns(primaryResult.error)) {
-      throw primaryResult.error;
-    }
-
-    const { data: legacyReply, error: legacyError } = await supabase
-      .from("recommendation_message_replies")
-      .insert({
-        message_id: input.messageId,
-        sender_id: input.senderId,
-        body: input.body.trim()
-      })
-      .select("id")
-      .single();
-
-    if (legacyError) {
-      throw legacyError;
-    }
-
-    replyId = legacyReply?.id ?? null;
-  } else {
-    replyId = primaryResult.data?.id ?? null;
-  }
-
-  if (replyId) {
-    void queueInboxPushNotification({ type: "reply", replyId });
-  }
-
   dispatchInboxUpdate(input.senderId);
   dispatchInboxUpdate(input.recipientId);
+  return data;
 }
 
 export async function editRecommendationReply(input: {

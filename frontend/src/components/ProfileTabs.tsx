@@ -6,14 +6,16 @@ import { describeLength, describeType, TitleCard, type TitleCardQuickAction } fr
 import { WatchNowRow } from "./WatchNowRow";
 import { WatchlistDropdown } from "./WatchlistDropdown";
 import { WatchlistSheet } from "./WatchlistSheet";
+import { FilterHeader, FilterFooter } from "./FilterControls";
 import { WatchReviewModal } from "./WatchReviewModal";
+import { requestedComparison } from "../lib/profileShare";
 import {
   type CurrentWatchingEntry,
   type Profile,
   type ProfileSummary,
   type ProfileVisibilitySettings,
   publicComparisonSections,
-  saveCurrentWatchingEntries
+  changeCurrentWatching
 } from "../lib/auth";
 import {
   DISCOVER_FILTERS_UPDATED_EVENT,
@@ -255,7 +257,7 @@ export function ProfileTabs({
   watchingOnly = false,
   watchlistOnly = false
 }: ProfileTabsProps) {
-  const { openMediaDetails } = useMediaDetails();
+  const { openMediaDetails, isMediaDetailsOpen } = useMediaDetails();
   const [selectedTab, setActiveTab] = useState<TabId>(requestedProfileTab);
   const tabsRef = useRef<HTMLElement | null>(null);
   const [reactions, setReactions] = useState<StoredReaction[]>([]);
@@ -278,6 +280,8 @@ export function ProfileTabs({
   const [watchingResults, setWatchingResults] = useState<DiscoveryItem[]>([]);
   const [isWatchingSearchOpen, setIsWatchingSearchOpen] = useState(false);
   const [isWatchingSearchLoading, setIsWatchingSearchLoading] = useState(false);
+  const [watchingSearchError, setWatchingSearchError] = useState<string | null>(null);
+  const watchingBusyRef = useRef(false);
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [editingBody, setEditingBody] = useState("");
 
@@ -354,24 +358,28 @@ export function ProfileTabs({
     }
 
     const trimmed = watchingQuery.trim();
-    if (!trimmed) {
-      setWatchingResults([]);
-      return;
-    }
-
+    setWatchingResults([]);
+    setIsWatchingSearchLoading(Boolean(trimmed));
+    setWatchingSearchError(null);
+    if (!trimmed) return;
+    const controller = new AbortController();
     const timeoutId = window.setTimeout(async () => {
       try {
-        setIsWatchingSearchLoading(true);
-        const results = await searchTitles(trimmed);
-        setWatchingResults(results.filter((item) => item.mediaType === "tv").slice(0, 8));
+        const results = await searchTitles(trimmed, controller.signal);
+        if (!controller.signal.aborted) {
+          setWatchingResults(results.filter((item) => item.mediaType === "tv").slice(0, 8));
+        }
       } catch {
-        setWatchingResults([]);
+        if (!controller.signal.aborted) setWatchingSearchError("No pude buscar series ahora.");
       } finally {
-        setIsWatchingSearchLoading(false);
+        if (!controller.signal.aborted) setIsWatchingSearchLoading(false);
       }
     }, 250);
 
-    return () => window.clearTimeout(timeoutId);
+    return () => {
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
   }, [isWatchingSearchOpen, watchingQuery]);
 
   useEffect(() => {
@@ -480,7 +488,9 @@ export function ProfileTabs({
   }, [selectedTab, visibleTabs]);
 
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
-  const [mutualFilter, setMutualFilter] = useState<"watched" | "watchlist">("watched");
+  const [mutualFilter, setMutualFilter] = useState<"watched" | "watchlist">(() =>
+    requestedComparison(window.location.search)
+  );
   const { watched: canCompareWatched, watchlist: canCompareWatchlist } = publicComparisonSections(visibilitySettings);
   const shownMutualFilter = mutualFilter === "watched" && !canCompareWatched ? "watchlist" :
     mutualFilter === "watchlist" && !canCompareWatchlist ? "watched" : mutualFilter;
@@ -1106,38 +1116,41 @@ export function ProfileTabs({
 
   /** Empezar una serie la saca de la Watchlist y la deja en Viendo. */
   async function handleStartWatching(item: DiscoveryItem) {
-    if (!profile || !onProfileUpdated || item.mediaType !== "tv") {
+    if (!profile || !onProfileUpdated || item.mediaType !== "tv" || watchingBusyRef.current) {
       return;
     }
 
-    const previousEntries = watchingEntries;
+    const addedAt = new Date().toISOString();
+    let addedToWatching = false;
+    watchingBusyRef.current = true;
 
     try {
       setIsSyncing(true);
       setSyncMessage(null);
 
-      if (!previousEntries.some((entry) => entry.tmdbId === item.id)) {
-        const nextEntries: CurrentWatchingEntry[] = [
-          { tmdbId: item.id, mediaType: "tv", addedAt: new Date().toISOString() },
-          ...previousEntries
-        ];
-        onProfileUpdated(await saveCurrentWatchingEntries(profile.id, nextEntries, previousEntries));
-        setWatchingEntries(nextEntries);
-      }
-
+      const result = await changeCurrentWatching(profile.id, { add: { tmdbId: item.id, mediaType: "tv", addedAt } });
+      addedToWatching = result.changed;
+      onProfileUpdated(result.profile);
+      setWatchingEntries(result.profile.current_watching);
       await removeStoredReaction(userId, item, "watchlist");
       dropFromWatchlist(item);
       setToast({
         message: `«${item.title}» pasó a Viendo.`,
         undo: async () => {
           await restoreToWatchlist(item);
-          onProfileUpdated(await saveCurrentWatchingEntries(profile.id, previousEntries));
-          setWatchingEntries(previousEntries);
+          if (addedToWatching) {
+            const { profile: confirmed } = await changeCurrentWatching(profile.id, { remove: item.id, addedAt });
+            onProfileUpdated(confirmed);
+            setWatchingEntries(confirmed.current_watching);
+          }
         }
       });
     } catch {
-      setSyncMessage("No pude pasar esta serie a Viendo. Probá de nuevo.");
+      setSyncMessage(addedToWatching
+        ? "La serie quedó en Viendo, pero no pude quitarla de Watchlist."
+        : "No pude completar el paso a Viendo. Probá de nuevo.");
     } finally {
+      watchingBusyRef.current = false;
       setIsSyncing(false);
     }
   }
@@ -1182,9 +1195,10 @@ export function ProfileTabs({
           body: buildWatchedPostBody({ item, reaction: input.reaction, comment: input.comment }),
           tmdbId: item.id,
           mediaType: item.mediaType
-        });
+        }).catch(() => setSyncMessage("Se guardó tu valoración, pero no se publicó el comentario."));
       } else {
-        await removeFeedEvent({ userId, postType: "rating", tmdbId: item.id, mediaType: item.mediaType });
+        await removeFeedEvent({ userId, postType: "rating", tmdbId: item.id, mediaType: item.mediaType })
+          .catch(() => setSyncMessage("Se guardó tu valoración, pero no se pudo actualizar Actividad."));
       }
 
       setReviewItem(null);
@@ -1304,20 +1318,24 @@ export function ProfileTabs({
     }
   }
 
-  async function saveWatchingEntries(nextEntries: CurrentWatchingEntry[]) {
-    if (!profile || !onProfileUpdated) {
-      return;
-    }
-
+  async function saveWatchingChange(change: Parameters<typeof changeCurrentWatching>[1]) {
+    if (!profile || !onProfileUpdated || watchingBusyRef.current) return false;
+    watchingBusyRef.current = true;
     try {
       setIsSyncing(true);
       setSyncMessage(null);
-      const nextProfile = await saveCurrentWatchingEntries(profile.id, nextEntries, watchingEntries);
+      setWatchingSearchError(null);
+      const { profile: nextProfile } = await changeCurrentWatching(profile.id, change);
       onProfileUpdated(nextProfile);
-      setWatchingEntries(nextEntries);
+      setWatchingEntries(nextProfile.current_watching);
+      return true;
     } catch {
-      setSyncMessage("No pude guardar la lista de series que estás viendo.");
+      const message = "No pude guardar la lista de series que estás viendo. Probá de nuevo.";
+      if ("add" in change) setWatchingSearchError(message);
+      else setSyncMessage(message);
+      return false;
     } finally {
+      watchingBusyRef.current = false;
       setIsSyncing(false);
     }
   }
@@ -1332,21 +1350,17 @@ export function ProfileTabs({
       return;
     }
 
-    await saveWatchingEntries([
-      {
+    if (await saveWatchingChange({
+      add: {
         tmdbId: item.id,
         mediaType: "tv",
         addedAt: new Date().toISOString()
-      },
-      ...watchingEntries
-    ]);
-    setWatchingQuery("");
-    setWatchingResults([]);
-    setIsWatchingSearchOpen(false);
+      }
+    })) setIsWatchingSearchOpen(false);
   }
 
   async function handleRemoveWatching(tmdbId: number) {
-    await saveWatchingEntries(watchingEntries.filter((entry) => entry.tmdbId !== tmdbId));
+    await saveWatchingChange({ remove: tmdbId });
   }
 
   return (
@@ -1498,15 +1512,16 @@ export function ProfileTabs({
           <div className="profile-watching__toolbar">
             <div>
               <p className="section-eyebrow">Privado</p>
-              <h3>Series que estás viendo ahora</h3>
+              <h3>Series que estás viendo</h3>
               <p className="profile-secondary__copy">
-                Esta sección solo la ves vos. Podés anotar qué venís siguiendo y cuándo sale lo próximo.
+                Solo vos podés ver estas series y sus próximos estrenos.
               </p>
             </div>
 
             <button
               type="button"
               className="profile-share-button"
+              disabled={isSyncing}
               onClick={() => setIsWatchingSearchOpen((current) => !current)}
             >
               {isWatchingSearchOpen ? "Cerrar" : "Agregar serie"}
@@ -1518,9 +1533,14 @@ export function ProfileTabs({
               <input
                 type="search"
                 value={watchingQuery}
-                onChange={(event) => setWatchingQuery(event.target.value)}
+                disabled={isSyncing}
+                onChange={(event) => {
+                  setWatchingResults([]);
+                  setWatchingQuery(event.target.value);
+                }}
                 placeholder="Buscá una serie para sumar a Viendo"
               />
+              {watchingSearchError ? <p className="inline-status" role="alert">{watchingSearchError}</p> : null}
 
               {isWatchingSearchLoading ? (
                 <div className="profile-grid__empty">Buscando series...</div>
@@ -2024,7 +2044,6 @@ export function ProfileTabs({
                   isRemoving={isSyncing}
                   {...(rich
                     ? {
-                        scoreSource: "TMDB",
                         showLength: true,
                         friends: circleWatchlist.get(`${item.mediaType}-${item.id}`),
                         preferredProviderIds: myProviderIds
@@ -2064,7 +2083,7 @@ export function ProfileTabs({
         </>
       )}
 
-      {richMobile && !isLoading && tabItems.length ? (
+      {richMobile && !isMediaDetailsOpen && !isLoading && tabItems.length ? (
         <button type="button" className="watchlist-fab" onClick={pickRandom}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M3 7h3c4 0 6 10 10 10h5M3 17h3c1.500 0 2.700-1.400 3.800-3.200M14.200 10.200C15.300 8.400 16.500 7 18 7h3M18 4l3 3-3 3M18 14l3 3-3 3" />
@@ -2074,11 +2093,8 @@ export function ProfileTabs({
       ) : null}
 
       {richMobile && mobileSheet === "filters" ? (
-        <WatchlistSheet label="Filtros" onClose={() => setMobileSheet(null)}>
-          <div className="watchlist-sheet__head">
-            <strong>Filtros</strong>
-            <button type="button" onClick={clearExtraFilters} disabled={!filterChips.length}>Limpiar</button>
-          </div>
+        <WatchlistSheet label="Filtros" className="watchlist-sheet__panel--filters" onClose={() => setMobileSheet(null)}>
+          <FilterHeader onClose={() => setMobileSheet(null)} />
 
           <div className="watchlist-sheet__body">
             <section>
@@ -2170,9 +2186,9 @@ export function ProfileTabs({
             </section>
           </div>
 
-          <button type="button" className="watchlist-sheet__primary" onClick={() => setMobileSheet(null)}>
-            Ver {tabItems.length} {tabItems.length === 1 ? "título" : "títulos"}
-          </button>
+          <FilterFooter onClear={clearExtraFilters} clearDisabled={!filterChips.length}
+            confirmLabel={`Ver ${tabItems.length} ${tabItems.length === 1 ? "título" : "títulos"}`}
+            onConfirm={() => setMobileSheet(null)} />
         </WatchlistSheet>
       ) : null}
 

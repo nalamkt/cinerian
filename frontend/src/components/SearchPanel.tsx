@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useMediaDetails } from "./MediaDetailsModal";
+import { CatalogPoster } from "./CatalogPoster";
 import { SendRecommendationModal } from "./SendRecommendationModal";
 import { TalentDetailsModal } from "./TalentDetailsModal";
 import { WatchReviewModal } from "./WatchReviewModal";
@@ -35,6 +36,7 @@ import { fetchTopCinerianTitles } from "../lib/topCinerian";
 import type { DiscoveryItem, TalentSearchItem } from "../types";
 
 type SearchPanelProps = {
+  active?: boolean;
   userId: string;
   query: string;
   onQueryChange: (query: string) => void;
@@ -153,7 +155,7 @@ const SearchInput = memo(function SearchInput({ query, onQueryChange, inputRef, 
   </div>;
 });
 
-export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDiscover, onToggleBrowse, showInput = true, showBrowseToggle = true, showRecents = false, dedicated = false, onClose, onOpenUserProfile }: SearchPanelProps) {
+export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDiscover, onToggleBrowse, showInput = true, showBrowseToggle = true, showRecents = false, dedicated = false, onClose, onOpenUserProfile, active = true }: SearchPanelProps) {
   const { openMediaDetails } = useMediaDetails();
   const [storedReactions, setStoredReactions] = useState<StoredReaction[]>([]);
   const [areReactionsReady, setAreReactionsReady] = useState(false);
@@ -195,8 +197,10 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
   const talentControllerRef = useRef<AbortController | null>(null);
   const talentMoreRef = useRef(false);
   const reactionsRequestRef = useRef(0);
+  const reactionBusyRef = useRef(false);
   const [hasOpenedBrowse, setHasOpenedBrowse] = useState(false);
-  const { results, isLoading, isLoadingMore, error, partial, loadMore } = useDiscovery(query);
+  const requestQuery = active ? query : "";
+  const { results, isLoading, isLoadingMore, error, partial, loadMore } = useDiscovery(requestQuery);
   const visibleTitles = useMemo(() => rankSearchTitles(results, query, searchFilters), [results, query, searchFilters]);
 
   useEffect(() => {
@@ -397,7 +401,7 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
   }, [hasOpenedBrowse]);
 
   useEffect(() => {
-    const trimmed = query.trim();
+    const trimmed = requestQuery.trim();
     const requestId = ++talentRequestRef.current;
     talentControllerRef.current?.abort();
     talentMoreRef.current = false;
@@ -440,10 +444,10 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
       isCurrent = false;
       controller.abort();
     };
-  }, [query]);
+  }, [requestQuery]);
 
   async function loadMoreTalent() {
-    if (talentMoreRef.current || talentPage >= talentTotalPages || talentQuery !== query.trim()) return;
+    if (!active || talentMoreRef.current || talentPage >= talentTotalPages || talentQuery !== query.trim()) return;
     talentMoreRef.current = true;
     const requestId = talentRequestRef.current;
     const nextPage = talentPage + 1;
@@ -504,6 +508,8 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
   }, [profiles, query, searchFilters.category, userId]);
 
   const hasQuery = Boolean(query.trim());
+  const extraFilterCount = searchFilters.genreIds.length + Number(searchFilters.excludeAnimation)
+    + Number(searchFilters.releasedOnly) + Number(Boolean(searchFilters.yearFrom || searchFilters.yearTo));
   const isTalentCurrent = talentQuery === query.trim();
   const visibleTalentResults = isTalentCurrent && (searchFilters.category === "all" || searchFilters.category === "people") ? talentResults : [];
   const visibleTalentError = isTalentCurrent ? talentError : null;
@@ -519,6 +525,8 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
   }
 
   async function handleReaction(item: DiscoveryItem, reaction: StoredReaction["reaction"]) {
+    if (reactionBusyRef.current) return;
+    reactionBusyRef.current = true;
     try {
       setIsSyncing(true);
       setSyncMessage(null);
@@ -536,12 +544,13 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
           body: "La guardo en su Watchlist.",
           tmdbId: item.id,
           mediaType: item.mediaType
-        });
+        }).catch(() => setSyncMessage("Se guardó en Watchlist, pero no se publicó en Actividad."));
       }
 
     } catch (error) {
       setSyncMessage(getReactionSaveErrorMessage(error));
     } finally {
+      reactionBusyRef.current = false;
       setIsSyncing(false);
     }
   }
@@ -561,10 +570,11 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
   }
 
   async function handleReviewSubmit(input: { reaction: RatedReaction; comment: string }) {
-    if (!reviewItem) {
+    if (!reviewItem || reactionBusyRef.current) {
       return;
     }
 
+    reactionBusyRef.current = true;
     try {
       setIsSyncing(true);
       setSyncMessage(null);
@@ -585,20 +595,21 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
           }),
           tmdbId: reviewItem.id,
           mediaType: reviewItem.mediaType
-        });
+        }).catch(() => setSyncMessage("Se guardó tu valoración, pero no se publicó el comentario."));
       } else {
         await removeFeedEvent({
           userId,
           postType: "rating",
           tmdbId: reviewItem.id,
           mediaType: reviewItem.mediaType
-        });
+        }).catch(() => setSyncMessage("Se guardó tu valoración, pero no se pudo actualizar Actividad."));
       }
 
       setReviewItem(null);
     } catch (error) {
       setSyncMessage(getReactionSaveErrorMessage(error));
     } finally {
+      reactionBusyRef.current = false;
       setIsSyncing(false);
     }
   }
@@ -625,12 +636,37 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
           {([ ["all", "Todo"], ["movie", "Películas"], ["tv", "Series"], ["people", "Personas"] ] as [SearchCategory, string][]).map(([category, label]) => <button key={category} type="button" className={`search-panel__tab${searchFilters.category === category ? " search-panel__tab--active" : ""}`} aria-pressed={searchFilters.category === category} onClick={() => setSearchFilters((current) => ({ ...current, category }))}>{label}</button>)}
         </div>
         {searchFilters.category !== "people" ? <div className="search-panel__filter-row">
-          <label><input type="checkbox" checked={searchFilters.excludeAnimation} onChange={(event) => setSearchFilters((current) => ({ ...current, excludeAnimation: event.target.checked }))} /> Excluir animación</label>
-          <label><input type="checkbox" checked={searchFilters.releasedOnly} onChange={(event) => setSearchFilters((current) => ({ ...current, releasedOnly: event.target.checked }))} /> Solo estrenados</label>
           <label>Ordenar <select value={searchFilters.order} onChange={(event) => setSearchFilters((current) => ({ ...current, order: event.target.value as SearchOrder }))}>
             <option value="relevance">Relevancia</option><option value="popularity">Popularidad</option><option value="rating">Mejor puntuados</option><option value="newest">Más recientes</option><option value="oldest">Más antiguos</option>
           </select></label>
-          <details className="search-panel__advanced"><summary>Más filtros</summary><div className="search-panel__advanced-content"><fieldset><legend>Género</legend><div className="search-panel__genre-list">{DISCOVER_GENRES.map((genre) => <label key={genre.id}><input type="checkbox" checked={searchFilters.genreIds.includes(genre.id)} onChange={() => setSearchFilters((current) => ({ ...current, genreIds: current.genreIds.includes(genre.id) ? current.genreIds.filter((id) => id !== genre.id) : [...current.genreIds, genre.id] }))} /> {genre.label}</label>)}</div></fieldset><label>Desde <input type="number" inputMode="numeric" min="1880" max="2100" placeholder="Año" value={searchFilters.yearFrom} onChange={(event) => setSearchFilters((current) => ({ ...current, yearFrom: event.target.value }))} /></label><label>Hasta <input type="number" inputMode="numeric" min="1880" max="2100" placeholder="Año" value={searchFilters.yearTo} onChange={(event) => setSearchFilters((current) => ({ ...current, yearTo: event.target.value }))} /></label></div></details>
+          <details className="search-panel__advanced">
+            <summary>Filtros{extraFilterCount > 0 ? ` (${extraFilterCount})` : ""}</summary>
+            <div className="search-panel__advanced-content">
+              <label><input type="checkbox" checked={searchFilters.excludeAnimation} onChange={(event) => setSearchFilters((current) => ({ ...current, excludeAnimation: event.target.checked }))} /> Excluir animación</label>
+              <label><input type="checkbox" checked={searchFilters.releasedOnly} onChange={(event) => setSearchFilters((current) => ({ ...current, releasedOnly: event.target.checked }))} /> Solo estrenados</label>
+              <fieldset>
+                <legend>Género</legend>
+                <div className="search-panel__genre-list">
+                  {DISCOVER_GENRES.map((genre) => (
+                    <label key={genre.id}>
+                      <input type="checkbox" checked={searchFilters.genreIds.includes(genre.id)}
+                        onChange={() => setSearchFilters((current) => ({
+                          ...current, genreIds: current.genreIds.includes(genre.id)
+                            ? current.genreIds.filter((id) => id !== genre.id) : [...current.genreIds, genre.id]
+                        }))} />
+                      {genre.label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <label>Desde <input type="number" inputMode="numeric" min="1880" max="2100" placeholder="Año" value={searchFilters.yearFrom} onChange={(event) => setSearchFilters((current) => ({ ...current, yearFrom: event.target.value }))} /></label>
+              <label>Hasta <input type="number" inputMode="numeric" min="1880" max="2100" placeholder="Año" value={searchFilters.yearTo} onChange={(event) => setSearchFilters((current) => ({ ...current, yearTo: event.target.value }))} /></label>
+              <button type="button" className="filters-modal__clear" disabled={!extraFilterCount}
+                onClick={() => setSearchFilters(({ category, order }) => ({ ...DEFAULT_SEARCH_FILTERS, category, order }))}>
+                Limpiar filtros
+              </button>
+            </div>
+          </details>
         </div> : null}
       </div> : null}
 
@@ -694,20 +730,14 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
               key={`${item.mediaType}-${item.id}`}
             >
               <button type="button" className="media-card__open" aria-label={`Ver detalles de ${item.title}`} onClick={() => openMediaDetails(item)} />
-              <div className="detail-poster">
-                <img src={item.posterUrl} alt={item.title} className="media-poster" />
-                <span className="detail-poster__hint" aria-hidden="true">
-                  Ver detalles
-                </span>
+              <div className="title-card__poster-wrap">
+                <CatalogPoster item={item} />
               </div>
               <div className="media-copy">
-                <div className="media-copy__meta-row">
-                  <p className="meta-line">
-                    {item.mediaType === "tv" ? "Serie" : "Pelicula"} • {item.year}
-                  </p>
-                  {item.score > 0 ? <span className="media-score">TMDB {item.score}</span> : null}
-                </div>
-                <h3>{item.title}</h3>
+                <h3 className="title-card__title">{item.title}</h3>
+                <span className="title-card__meta">
+                  {item.mediaType === "tv" ? "Serie" : "Película"}{item.year ? ` • ${item.year}` : ""}
+                </span>
                 <div className="action-row">
                   <button
                     type="button"

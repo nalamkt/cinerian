@@ -57,6 +57,7 @@ export function EditProfileForm({ profile, onCancel, onSaved, focusNotifications
   const [isSaving, setIsSaving] = useState(false);
   const [isPreparing, setIsPreparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [avatarImage, setAvatarImage] = useState<HTMLImageElement | null>(null);
   const [avatarRemoved, setAvatarRemoved] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -82,6 +83,7 @@ export function EditProfileForm({ profile, onCancel, onSaved, focusNotifications
   }, [initialAvatarFile]);
 
   async function prepareAvatar(file: File) {
+    setPhotoError(null);
     const selection = ++selectionRef.current;
     setIsPreparing(true);
     setError(null);
@@ -108,7 +110,7 @@ export function EditProfileForm({ profile, onCancel, onSaved, focusNotifications
       setCropY(0);
     } catch (cause) {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
-      if (selection === selectionRef.current) setError(cause instanceof Error ? cause.message : "No pude abrir esa imagen.");
+      if (selection === selectionRef.current) setPhotoError(cause instanceof Error ? cause.message : "No pudimos abrir esa imagen.");
     } finally {
       if (selection === selectionRef.current) setIsPreparing(false);
     }
@@ -184,7 +186,6 @@ export function EditProfileForm({ profile, onCancel, onSaved, focusNotifications
         birthDate: form.birthDate,
         favoriteTitles: profile.favorite_titles,
         featuredCollections: profile.featured_collections,
-        currentWatching: profile.current_watching,
         visibilitySettings: form.visibilitySettings
         })
       });
@@ -206,13 +207,6 @@ export function EditProfileForm({ profile, onCancel, onSaved, focusNotifications
 
   return (
     <form className="profile-editor" onSubmit={handleSubmit}>
-      <div className="profile-editor__header">
-        <div>
-          <p className="section-eyebrow">Editar perfil</p>
-          <h3>Hagamos que tu perfil se sienta mas tuyo</h3>
-        </div>
-      </div>
-
       <div className="profile-editor__section">
         <div className="profile-editor__section-copy">
           <div className="profile-editor__section-title">
@@ -269,6 +263,8 @@ export function EditProfileForm({ profile, onCancel, onSaved, focusNotifications
               type="file"
               accept="image/jpeg,image/png,image/webp"
               aria-label="Elegir foto de perfil"
+              aria-invalid={!!photoError}
+              aria-describedby={photoError ? "profile-photo-error" : undefined}
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 if (file) void prepareAvatar(file);
@@ -276,15 +272,16 @@ export function EditProfileForm({ profile, onCancel, onSaved, focusNotifications
               }}
             />
             <div className="profile-editor__photo-actions">
-              <button type="button" className="profile-share-button" disabled={isSaving || isPreparing} onClick={() => fileInputRef.current?.click()}>
+              <button type="button" className="profile-share-button" disabled={isSaving || isPreparing} aria-describedby={photoError ? "profile-photo-error" : undefined} onClick={() => fileInputRef.current?.click()}>
                 {isPreparing ? "Preparando..." : "Cambiar foto"}
               </button>
               {(form.avatarUrl || avatarImage) && !avatarRemoved ? (
-                <button type="button" className="profile-share-button" disabled={isSaving} onClick={() => { setAvatarImage(null); setAvatarRemoved(true); setError(null); }}>
+                <button type="button" className="profile-share-button" disabled={isSaving} onClick={() => { setAvatarImage(null); setAvatarRemoved(true); setPhotoError(null); }}>
                   Eliminar foto
                 </button>
               ) : null}
             </div>
+            {photoError && <p id="profile-photo-error" role="alert">{photoError}</p>}
             {avatarImage ? (
               <div className="profile-editor__crop">
                 <canvas ref={cropCanvasRef} width={240} height={240} role="img" aria-label="Vista previa del recorte cuadrado" />
@@ -359,24 +356,18 @@ export function EditProfileForm({ profile, onCancel, onSaved, focusNotifications
         </div>
 
         <div className="profile-editor__visibility">
-          <label className="profile-editor__toggle">
-            <span>Mostrar Watchlist</span>
-            <input
-              type="checkbox"
-              checked={form.visibilitySettings.showWatchlist}
-              onChange={(event) => updateVisibility("showWatchlist", event.target.checked)}
-            />
-          </label>
-
-          <label className="profile-editor__toggle">
-            <span>Mostrar Vistas</span>
-            <input
-              type="checkbox"
-              checked={form.visibilitySettings.showWatched}
-              onChange={(event) => updateVisibility("showWatched", event.target.checked)}
-            />
-          </label>
-
+          {([
+            ["showWatchlist", "Mostrar Watchlist"],
+            ["showWatched", "Mostrar Vistas"],
+            ["showFollowers", "Mostrar seguidores"],
+            ["showFollowing", "Mostrar seguidos"]
+          ] as const).map(([key, label]) => (
+            <label className="profile-editor__toggle" key={key}>
+              <span>{label}</span>
+              <input type="checkbox" checked={form.visibilitySettings[key] === true}
+                onChange={(event) => updateVisibility(key, event.target.checked)} />
+            </label>
+          ))}
         </div>
       </div>
 

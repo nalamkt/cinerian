@@ -28,7 +28,6 @@ export function AboutYouOnboardingModal({ profile, onComplete }: AboutYouOnboard
         birthDate: nextBirthDate,
         favoriteTitles: profile.favorite_titles,
         featuredCollections: profile.featured_collections,
-        currentWatching: profile.current_watching,
         visibilitySettings: profile.visibility_settings
       });
 

@@ -17,6 +17,21 @@ function render(showDeck) {
   }));
 }
 
+test("la tarjeta compartida conserva el espacio del póster y no inventa una puntuación", async () => {
+  const { CatalogPoster } = await vite.ssrLoadModule("/src/components/CatalogPoster.tsx");
+  const render = (posterUrl, score) => renderToStaticMarkup(createElement(CatalogPoster, {
+    item: { title: "El viaje", posterUrl, score }
+  }));
+  for (const url of ["", "/images/base.png"]) {
+    const missing = render(url, 0);
+    assert.match(missing, /aria-label="Sin póster de El viaje"/);
+    assert.doesNotMatch(missing, /<img|TMDB/);
+  }
+  const available = render("/imagen.jpg", 7.82);
+  assert.match(available, /alt="El viaje"/);
+  assert.match(available, /TMDB<\/span> 7\.8/);
+});
+
 test("escribir sustituye las tarjetas sin desmontar el mazo; limpiar lo restaura", () => {
   const before = render(true);
   const searching = render(false);

@@ -337,6 +337,9 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
     wasDragged: boolean;
   } | null>(null);
   const suppressWatchedClickRef = useRef(false);
+  const filtersSavingRef = useRef(false);
+  const reactionSavingRef = useRef(false);
+  const [filterSaveError, setFilterSaveError] = useState<string | null>(null);
   const trailerGestureStartRef = useRef<{ y: number; startedAt: number; offset: number; direction: "next" | "previous" | null; hasNeighbor: boolean } | null>(null);
   const suppressTrailerInfoClickUntilRef = useRef(0);
   const cardStackRef = useRef<HTMLDivElement>(null);
@@ -346,6 +349,7 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
   const suppressCardClickUntilRef = useRef(0);
   const [cardDrag, setCardDrag] = useState<"next" | "previous" | "returning" | "sliding" | null>(null);
   const trailerPaneRef = useRef<HTMLElement>(null);
+  const trailerContentRef = useRef<HTMLDivElement>(null);
   const lastTrailerNavigationRef = useRef(0);
   const trailerTransitionTimerRef = useRef<number | null>(null);
   const trailerReturnTimerRef = useRef<number | null>(null);
@@ -594,6 +598,9 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
   // El siguiente al deslizar: se precarga para que arranque sin esperar a YouTube.
   // Al pasar de película, la hoja de sinopsis se cierra sola.
   const shownTrailerItemKey = shownTrailerItem ? itemKey(shownTrailerItem) : null;
+  useLayoutEffect(() => {
+    if (trailerContentRef.current) trailerContentRef.current.scrollTop = 0;
+  }, [shownTrailerItemKey]);
   useEffect(() => {
     setIsSynopsisOpen(false);
   }, [shownTrailerItemKey]);
@@ -1317,10 +1324,11 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
     itemOverride?: DiscoveryItem
   ) {
     const target = itemOverride ?? shownTrailerItem;
-    if (!target) {
+    if (!target || reactionSavingRef.current) {
       return;
     }
 
+    reactionSavingRef.current = true;
     try {
       setIsSyncing(true);
       setSyncMessage(null);
@@ -1333,7 +1341,7 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
           body: "La guardo en su Watchlist.",
           tmdbId: target.id,
           mediaType: target.mediaType
-        });
+        }).catch(() => setSyncMessage("Se guardó en Watchlist, pero no se publicó en Actividad."));
       }
 
       if (shownTrailerItem) {
@@ -1364,6 +1372,7 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
       setSyncMessage(getReactionSaveErrorMessage(error));
       return;
     } finally {
+      reactionSavingRef.current = false;
       setIsSyncing(false);
     }
   }
@@ -1488,7 +1497,11 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
     Guarda sin cerrar el modal. Los chips de la barra necesitan poder sacar un
     filtro sin cambiar de contexto; el modal grande cierra por su lado.
   */
-  async function persistFilters(next: DiscoverFilters) {
+  async function persistFilters(next: DiscoverFilters, fromDialog = false) {
+    if (filtersSavingRef.current) return false;
+    filtersSavingRef.current = true;
+    setFilterSaveError(null);
+    setSyncMessage(null);
     try {
       setIsSavingFilters(true);
       await saveDiscoverFilters(userId, next);
@@ -1497,16 +1510,20 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
       }
       setIsInitialCardReady(false);
       setFilters(next);
+      return true;
     } catch {
-      setSyncMessage("No pude guardar los filtros.");
+      const message = "No pude guardar los filtros. Probá de nuevo.";
+      if (fromDialog) setFilterSaveError(message);
+      else setSyncMessage(message);
+      return false;
     } finally {
+      filtersSavingRef.current = false;
       setIsSavingFilters(false);
     }
   }
 
   async function handleApplyFilters(next: DiscoverFilters) {
-    await persistFilters(next);
-    setIsFiltersOpen(false);
+    if (await persistFilters(next, true)) setIsFiltersOpen(false);
   }
 
   function handleSave(item = spotlight) {
@@ -1585,7 +1602,19 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
     setSessionPassedKeys({ scope: progressScope, keys: new Set() });
   }
 
+  function canScrollTrailerContent(deltaY: number) {
+    // En horizontal fuera del reproductor inmersivo se desplaza la página, no la ficha.
+    const content = !horizontalSession && window.matchMedia("(max-width: 900px) and (orientation: landscape)").matches
+      ? document.scrollingElement
+      : trailerContentRef.current;
+    if (!content || content.scrollHeight <= content.clientHeight + 1) return false;
+    return deltaY > 0
+      ? content.scrollTop + content.clientHeight < content.scrollHeight - 1
+      : content.scrollTop > 1;
+  }
+
   function handleTrailerWheel(event: ReactWheelEvent<HTMLElement>) {
+    if (canScrollTrailerContent(event.deltaY)) return;
     if ((event.target as Element).closest("button, a, input, select, textarea, iframe, .discover-overview p:not(.discover-overview__text--clamped)")) return;
     if (Math.abs(event.deltaY) < 100 || Date.now() - lastTrailerNavigationRef.current < 750) return;
     event.preventDefault();
@@ -1625,6 +1654,11 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
     if (!start || !pane || event.touches.length !== 1 || trailerTransition || isSyncing) return;
     const delta = event.touches[0].clientY - start.y;
     if (Math.abs(delta) < 8) return;
+    // Un gesto que empezó desplazando la ficha nunca debe cambiar de título.
+    if (!start.direction && canScrollTrailerContent(-delta)) {
+      trailerGestureStartRef.current = null;
+      return;
+    }
     const direction = delta < 0 ? "next" : "previous";
     event.preventDefault();
     suppressTrailerInfoClickUntilRef.current = Date.now() + 350;
@@ -1646,7 +1680,7 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
     const move = (event: TouchEvent) => handleTrailerTouchMove(event);
     pane.addEventListener("touchmove", move, { passive: false });
     return () => pane.removeEventListener("touchmove", move);
-  }, [discoverMode, shownTrailerItem, trailerHistory, trailerHistoryIndex, eligibleTrailerItems, isSyncing, trailerTransition]);
+  }, [discoverMode, shownTrailerItem, trailerHistory, trailerHistoryIndex, eligibleTrailerItems, isSyncing, trailerTransition, horizontalSession]);
 
   function handleTrailerTouchEnd() {
     const start = trailerGestureStartRef.current;
@@ -1747,12 +1781,13 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
   }
 
   async function handleReviewSubmit(input: { reaction: RatedReaction; comment: string }) {
-    if (!reviewItem) {
+    if (!reviewItem || reactionSavingRef.current) {
       return;
     }
 
     const watchedReaction = input.reaction;
 
+    reactionSavingRef.current = true;
     try {
       setIsSyncing(true);
       setSyncMessage(null);
@@ -1768,14 +1803,14 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
           }),
           tmdbId: reviewItem.id,
           mediaType: reviewItem.mediaType
-        });
+        }).catch(() => setSyncMessage("Se guardó tu valoración, pero no se publicó el comentario."));
       } else {
         await removeFeedEvent({
           userId,
           postType: "rating",
           tmdbId: reviewItem.id,
           mediaType: reviewItem.mediaType
-        });
+        }).catch(() => setSyncMessage("Se guardó tu valoración, pero no se pudo actualizar Actividad."));
       }
       setReviewItem(null);
       const next = moveTrailerCursor({
@@ -1796,6 +1831,7 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
       clearCardDrag();
       setSyncMessage(getReactionSaveErrorMessage(error));
     } finally {
+      reactionSavingRef.current = false;
       setIsSyncing(false);
     }
   }
@@ -2001,16 +2037,15 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
           <p className="discover-loading-gate__status">Preparando Descubrí...</p>
         </div>
       ) : deckLoadError && !hasCompatibleEntries ? (
-        <div className="discover-empty-state">
+        <div className="discover-empty-state" role="status">
           <p className="section-eyebrow">Descubrí</p>
           <h2>No pudimos actualizar el catálogo ahora</h2>
-          <p>Tus filtros siguen guardados. Volvé a intentarlo en un momento.</p>
+          <p>Tus filtros siguen guardados. Podés volver a intentarlo o editar los filtros.</p>
           <button type="button" className="primary-button" onClick={() => setDeckReloadKey((value) => value + 1)}>
             Reintentar
           </button>
-          <button type="button" className="discover-filterbar__button" onClick={() => setIsFiltersOpen(true)} aria-label="Abrir filtros">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" /></svg>
-            <span className="discover-filterbar__label">Filtros</span>
+          <button type="button" className="profile-share-button" onClick={() => setIsFiltersOpen(true)}>
+            Editar filtros
           </button>
         </div>
       ) : (
@@ -2064,6 +2099,7 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
           onTouchEnd={handleTrailerTouchEnd}
           onTouchCancel={cancelTrailerGesture}
           onKeyDown={(event) => {
+            if (event.defaultPrevented || event.nativeEvent.isComposing || document.querySelector("dialog:modal")) return;
             if (event.key === "ArrowDown") { event.preventDefault(); showNextTrailer(); }
             if (event.key === "ArrowUp") { event.preventDefault(); showPreviousTrailer(); }
           }}
@@ -2092,7 +2128,7 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
               </>;
             })()}
           </div> : null}
-          <div className="discover-trailer__current">
+          <div className="discover-trailer__current" ref={trailerContentRef}>
           <DiscoverTrailerPlayer
               selectionKey={itemKey(shownTrailerItem)}
               title={shownTrailerItem.title}
@@ -2325,7 +2361,12 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
         isOpen={isFiltersOpen}
         filters={filters}
         isSaving={isSavingFilters}
-        onClose={() => setIsFiltersOpen(false)}
+        saveError={filterSaveError}
+        onClose={() => {
+          if (filtersSavingRef.current) return;
+          setFilterSaveError(null);
+          setIsFiltersOpen(false);
+        }}
         onApply={(next) => void handleApplyFilters(next)}
       />
 

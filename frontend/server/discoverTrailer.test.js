@@ -392,9 +392,11 @@ test("la tanda nueva trae los siguientes que faltan: sin repetir el último ni p
   assert.match(recommendations, /if \(followingIds\.length === 0\) \{[\s\S]*?currentWatching,\s*page,\s*loaded,/);
 });
 
-test("el botón Filtros muestra en rojo cuántos filtros hay activos", () => {
+test("el botón Filtros anuncia la cantidad y usa el contador de alto contraste", () => {
   const panel = readFileSync(new URL("../src/components/RecommendationPanel.tsx", import.meta.url), "utf8");
   const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
   assert.match(panel, /<span className="discover-filterbar__label">Filtros<\/span>\s*\{activeFilterCount \? \(\s*<span className="discover-filterbar__count"/);
-  assert.match(css, /\.discover-filterbar__button \.discover-filterbar__count \{[^}]*background: #e5484d;/);
+  assert.match(panel, /aria-label=\{activeFilterCount \? .*"filtro activo" : "filtros activos".*abrir filtros/);
+  assert.match(css, /\.discover-filterbar__count \{[^}]*background: var\(--accent\);[^}]*color: #201507;/);
+  assert.doesNotMatch(css, /\.discover-filterbar__button \.discover-filterbar__count \{[^}]*background:/);
 });

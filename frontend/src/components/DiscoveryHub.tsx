@@ -24,7 +24,7 @@ type DiscoveryHubProps = {
 };
 
 export function DiscoveryHub({ userId, currentWatching, canSearch, canDiscover, active, query, onQueryChange, isBrowsing, onToggleBrowse, isGlobalSearchOpen, onCloseSearch, onOpenUserProfile, onInitialTitleReady, onFiltersReady }: DiscoveryHubProps) {
-  const showingSearch = Boolean(query.trim()) || isBrowsing || isGlobalSearchOpen || !canDiscover;
+  const showingSearch = isGlobalSearchOpen || !canDiscover;
   const [hasOpenedSearch, setHasOpenedSearch] = useState(showingSearch);
 
   useEffect(() => {
@@ -37,6 +37,7 @@ export function DiscoveryHub({ userId, currentWatching, canSearch, canDiscover, 
         <SearchPanel
           userId={userId}
           query={query}
+          active={active && showingSearch}
           onQueryChange={onQueryChange}
           isBrowsing={isBrowsing || !canDiscover}
           canDiscover={canDiscover}

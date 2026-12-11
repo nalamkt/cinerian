@@ -6,13 +6,14 @@ import { useNotificationConnection } from "./useNotificationConnection";
 
 type NotificationStatus = OneSignalPushStatus | "setup-error";
 
-function statusCopy(status: NotificationStatus, origin: string) {
-  if (status === "subscribed") {
-    return "Este dispositivo figura suscrito. El envío y la recepción se comprueban por separado.";
+export function notificationStatusCopy(status: NotificationStatus, connection: OneSignalConnectionStatus | null) {
+  if (status === "denied" || connection?.permission === "denied") {
+    return "Notificaciones bloqueadas. Habilitalas en los ajustes del navegador y volvé a comprobar.";
   }
-
-  if (status === "denied") {
-    return "Las notificaciones estan bloqueadas para Cinerian. Podes habilitarlas desde los ajustes del navegador.";
+  if (status === "subscribed") {
+    return connection?.permission === "granted" && connection.hasSubscription && connection.linkedToAccount
+      ? "Notificaciones activas en este dispositivo para tu cuenta."
+      : "Falta confirmar la conexión de este dispositivo con tu cuenta. Volvé a comprobar.";
   }
 
   if (status === "unsupported") {
@@ -20,7 +21,7 @@ function statusCopy(status: NotificationStatus, origin: string) {
   }
 
   if (status === "setup-error") {
-    return `No pudimos conectar las notificaciones con ${origin}. Confirmá que OneSignal esté configurado para esta URL exacta y probá de nuevo.`;
+    return "No pudimos conectar las notificaciones. Volvé a comprobar en un momento.";
   }
 
   return "Recibí avisos de respuestas, recomendaciones y novedades de tu círculo.";
@@ -43,7 +44,7 @@ export function NotificationDiagnosticsSummary({
   const latestDelivery = diagnostics?.deliveries?.[0] ?? null;
 
   if (!diagnostics) {
-    return serverError ? <p role="status">Diagnóstico no disponible. {serverError}</p> : null;
+    return serverError ? <p role="status">Diagnóstico no disponible.</p> : null;
   }
 
   const deliveryCopy = latestDelivery?.outcome === "uncertain"
@@ -75,7 +76,6 @@ export function NotificationPreferences({ userId }: { userId: string }) {
   const [isTesting, setIsTesting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [testMessage, setTestMessage] = useState<string | null>(null);
-  const origin = window.location.origin;
 
   async function checkNotifications() {
     setIsChecking(true);
@@ -116,38 +116,36 @@ export function NotificationPreferences({ userId }: { userId: string }) {
     }
   }
 
+  const checkButton = (
+    <button type="button" className="profile-follow-button" onClick={() => void checkNotifications()} disabled={isChecking || isTesting}>
+      {isChecking ? "Comprobando..." : "Comprobar notificaciones"}
+    </button>
+  );
+
   return (
     <div className="profile-editor__field">
       <span>Notificaciones</span>
-      <p>{status ? statusCopy(status, origin) : "Preparando tus notificaciones..."}</p>
+      <p role="status">{status ? notificationStatusCopy(status, connection) : "Preparando tus notificaciones..."}</p>
       {canActivate ? (
         <button type="button" className="profile-follow-button" onClick={() => void activate()} disabled={isUpdating}>
           {isUpdating ? "Activando..." : "Activar notificaciones"}
         </button>
       ) : null}
-      {status === "setup-error" ? (
-        <p>La conexión de este dispositivo necesita revisión.</p>
-      ) : null}
-      {status === "subscribed" ? (
-        <p>
-          {connection?.linkedToAccount && connection.hasSubscription
-            ? "Suscripción activa y vinculada a tu cuenta."
-            : "La suscripción o el vínculo con tu cuenta no están confirmados. Probá comprobar de nuevo."}
-        </p>
-      ) : null}
-      {connection ? (
-        <p>Permiso del navegador: {permissionCopy(connection.permission)}. Suscripción OneSignal: {connection.status === "subscribed" && connection.hasSubscription ? "activa" : "no confirmada"}. Vínculo con tu cuenta: {connection.linkedToAccount ? "activo" : "no confirmado"}.</p>
-      ) : null}
-      <NotificationDiagnosticsSummary diagnostics={diagnostics} serverError={serverError} />
-      <button type="button" className="profile-follow-button" onClick={() => void checkNotifications()} disabled={isChecking || isTesting}>
-        {isChecking ? "Comprobando..." : "Comprobar notificaciones"}
-      </button>
-      {status === "subscribed" && connection?.permission === "granted" && connection.linkedToAccount && connection.hasSubscription && diagnostics ? (
-        <button type="button" className="profile-follow-button" onClick={() => void handleTestPush()} disabled={isTesting || isChecking}>
-          {isTesting ? "Enviando prueba..." : "Enviar notificación de prueba"}
-        </button>
-      ) : null}
-      {testMessage ? <small>{testMessage}</small> : null}
+      {!canActivate && status !== "unsupported" && checkButton}
+      <details>
+        <summary>Detalles de conexión</summary>
+        {connection ? (
+          <p>Permiso del navegador: {permissionCopy(connection.permission)}. Suscripción OneSignal: {connection.status === "subscribed" && connection.hasSubscription ? "activa" : "no confirmada"}. Vínculo con tu cuenta: {connection.linkedToAccount ? "activo" : "no confirmado"}.</p>
+        ) : null}
+        <NotificationDiagnosticsSummary diagnostics={diagnostics} serverError={serverError} />
+        {canActivate && checkButton}
+        {status === "subscribed" && connection?.permission === "granted" && connection.linkedToAccount && connection.hasSubscription && diagnostics ? (
+          <button type="button" className="profile-follow-button" onClick={() => void handleTestPush()} disabled={isTesting || isChecking}>
+            {isTesting ? "Enviando prueba..." : "Enviar notificación de prueba"}
+          </button>
+        ) : null}
+        {testMessage ? <small>{testMessage}</small> : null}
+      </details>
       {error ? <small>{error}</small> : null}
     </div>
   );

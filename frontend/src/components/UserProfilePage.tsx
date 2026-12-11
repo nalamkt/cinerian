@@ -91,7 +91,7 @@ export function UserProfilePage({
   }, [currentUserId, userId, username]);
 
   async function handleToggleFollow() {
-    if (isOwnProfile || !profile) {
+    if (isOwnProfile || !profile || isToggling) {
       return;
     }
 
@@ -110,7 +110,7 @@ export function UserProfilePage({
       }
     } catch {
       setStatusMessage(
-        "Para seguir usuarios hay que crear primero la tabla user_follows en Supabase."
+        "No pude cambiar el seguimiento. Probá de nuevo."
       );
     } finally {
       setIsToggling(false);

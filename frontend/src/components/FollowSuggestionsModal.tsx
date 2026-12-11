@@ -92,10 +92,10 @@ export function FollowSuggestionsModal({ userId, onClose }: FollowSuggestionsMod
           ×
         </button>
 
-        <p className="section-eyebrow">Tu circulo</p>
-        <h2 id="follow-suggestions-title">Empeza a seguir cinerianos</h2>
+        <p className="section-eyebrow">Tu círculo · Opcional</p>
+        <h2 id="follow-suggestions-title">¿A quién querés seguir?</h2>
         <p className="follow-suggestions__intro">
-          Segui a algunas personas para que Cinerian empiece a mostrarte sus opiniones y recomendaciones.
+          Seguí a otras personas para ver sus opiniones y recomendaciones. También podés hacerlo más adelante.
         </p>
 
         <div className="follow-suggestions__list">

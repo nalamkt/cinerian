@@ -91,7 +91,6 @@ type UpdateProfileInput = {
   bannerUrl: string | null;
   favoriteTitles: Array<{ tmdbId: number; mediaType: "movie" | "tv" }>;
   featuredCollections: ProfileCollection[];
-  currentWatching: CurrentWatchingEntry[];
   visibilitySettings: ProfileVisibilitySettings;
   gender: Gender | null;
   birthDate: string | null;
@@ -493,7 +492,6 @@ export async function updateProfile(input: UpdateProfileInput): Promise<Profile>
     birth_date: input.birthDate?.trim() ? input.birthDate.trim() : null,
     favorite_titles: input.favoriteTitles,
     featured_collections: input.featuredCollections,
-    current_watching: input.currentWatching,
     visibility_settings: input.visibilitySettings
   };
 
@@ -531,28 +529,52 @@ export async function updateProfile(input: UpdateProfileInput): Promise<Profile>
   return normalizeProfileRow(data);
 }
 
-export async function saveCurrentWatchingEntries(userId: string, entries: CurrentWatchingEntry[], previousEntries?: CurrentWatchingEntry[]): Promise<Profile> {
+export const WATCHING_UPDATED_KEY = "cinerian:watching-updated:";
+
+export async function readCurrentWatching(userId: string): Promise<CurrentWatchingEntry[]> {
+  if (!supabase) throw new Error("Supabase no esta configurado.");
+  const { data, error } = await supabase.from("profiles").select(PROFILE_SELECT).eq("id", userId).single<ProfileRow>();
+  if (error || !data) throw error ?? new Error("No pude leer Viendo.");
+  return normalizeProfileRow(data).current_watching;
+}
+
+type WatchingChange = { add: CurrentWatchingEntry } | { remove: number; addedAt?: string };
+
+export async function changeCurrentWatching(userId: string, change: WatchingChange): Promise<{ profile: Profile; changed: boolean }> {
   if (!supabase) {
     throw new Error("Supabase no esta configurado.");
   }
 
-  const { data, error } = await supabase
-    .from("profiles")
-    .update({ current_watching: entries })
-    .eq("id", userId)
-    .select(PROFILE_SELECT)
-    .single<ProfileRow>();
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const before = await supabase.from("profiles").select(PROFILE_SELECT).eq("id", userId).single<ProfileRow>();
+    if (before.error || !before.data) throw before.error ?? new Error("No pude leer Viendo.");
+    const raw = before.data.current_watching;
+    const entries = Array.isArray(raw) ? raw : [];
+    const next = "add" in change
+      ? entries.some((entry) => Number(entry.tmdbId) === change.add.tmdbId) ? entries : [change.add, ...entries]
+      : entries.filter((entry) => Number(entry.tmdbId) !== change.remove ||
+          (change.addedAt !== undefined && entry.addedAt !== change.addedAt));
+    if (next.length === entries.length) return { profile: normalizeProfileRow(before.data), changed: false };
 
-  if (error || !data) {
-    throw error ?? new Error("No pude actualizar las series que estás viendo.");
-  }
+    // Postgres only updates the exact snapshot we read. A competing write
+    // matches zero rows; retry the single change on the confirmed new list.
+    const updated = await supabase.from("profiles").update({ current_watching: next }).eq("id", userId)
+      .filter("current_watching", "eq", JSON.stringify(raw))
+      .select(PROFILE_SELECT).maybeSingle<ProfileRow>();
+    if (updated.error) throw updated.error;
+    if (!updated.data) continue;
 
-  if (previousEntries?.length !== undefined && entries.some((entry) =>
-    !previousEntries.some((previous) => previous.tmdbId === entry.tmdbId && previous.mediaType === entry.mediaType)
-  )) {
-    void trackProductEvent({ eventName: "watching_title_added", userId, featureKey: "user", metadata: { mediaType: "tv" } });
+    try {
+      window.localStorage.setItem(WATCHING_UPDATED_KEY + userId, String(performance.timeOrigin + performance.now()));
+    } catch {
+      // The server update is authoritative even if cross-tab refresh is unavailable.
+    }
+    if ("add" in change) {
+      void trackProductEvent({ eventName: "watching_title_added", userId, featureKey: "user", metadata: { mediaType: "tv" } });
+    }
+    return { profile: normalizeProfileRow(updated.data), changed: true };
   }
-  return normalizeProfileRow(data);
+  throw new Error("Viendo cambió en otra pestaña. Probá otra vez.");
 }
 
 export async function getProfileById(userId: string): Promise<Profile | null> {

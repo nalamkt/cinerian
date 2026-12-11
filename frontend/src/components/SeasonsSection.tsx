@@ -12,6 +12,16 @@ import type { EpisodeSummary, SeasonSummary, EpisodeReference } from "../types";
 
 const INITIAL_VISIBLE = 2;
 
+function SeasonIcon({ name }: { name: "screen" | "up" | "down" | "check" }) {
+  return (
+    <svg aria-hidden="true" width="1.2em" height="1.2em" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      {name === "screen" ? <><rect x="2" y="4" width="20" height="14" rx="3" /><path d="M8 21h8" /></>
+        : <path d={name === "up" ? "m6 15 6-6 6 6" : name === "down" ? "m6 9 6 6 6-6" : "m5 12 4 4 10-10"} />}
+    </svg>
+  );
+}
+
 type SeasonsSectionProps = {
   showId: number;
   showTitle: string;
@@ -198,14 +208,14 @@ export function SeasonsSection({ showId, showTitle, seasons, onOpenEpisode, user
                     />
                   ) : (
                     <div className="media-modal__season-poster media-modal__season-poster--empty">
-                      <span>📺</span>
+                      <SeasonIcon name="screen" />
                     </div>
                   )}
                   <div className="media-modal__season-copy">
                     <span className="media-modal__season-name">
                       {season.name.toUpperCase()}
                       <span className="media-modal__season-chevron" aria-hidden="true">
-                        {isExpanded ? "⌃" : "⌄"}
+                        <SeasonIcon name={isExpanded ? "up" : "down"} />
                       </span>
                     </span>
                     {season.airDateLabel ? (
@@ -225,7 +235,7 @@ export function SeasonsSection({ showId, showTitle, seasons, onOpenEpisode, user
                     onClick={() => handleToggleSeasonWatched(season)}
                     aria-label={fullyWatched ? "Desmarcar temporada" : "Marcar temporada como vista"}
                   >
-                    ✓
+                    <SeasonIcon name="check" />
                   </button>
                 ) : null}
               </div>
@@ -291,7 +301,7 @@ export function SeasonsSection({ showId, showTitle, seasons, onOpenEpisode, user
                                 );
                               }}
                             >
-                              ✓
+                              <SeasonIcon name="check" />
                             </span>
                           ) : null}
                         </button>
@@ -347,7 +357,7 @@ function NextEpisodeCard({ showId, userId, next, episode, onOpen }: NextEpisodeC
         />
       ) : (
         <div className="media-modal__next-episode-still media-modal__next-episode-still--empty">
-          <span>📺</span>
+          <SeasonIcon name="screen" />
         </div>
       )}
       <div className="media-modal__next-episode-copy">
@@ -371,7 +381,7 @@ function NextEpisodeCard({ showId, userId, next, episode, onOpen }: NextEpisodeC
           aria-label="Marcar como visto"
           onClick={handleMarkWatched}
         >
-          ✓
+          <SeasonIcon name="check" />
         </span>
       ) : null}
     </button>

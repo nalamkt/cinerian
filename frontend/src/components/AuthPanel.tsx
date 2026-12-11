@@ -133,10 +133,6 @@ export function AuthPanel({ isSupabaseReady }: AuthPanelProps) {
     } catch (error) {
       if (!shouldCreateUser && isUnknownEmailError(error)) {
         setRequiresAccountConfirmation(true);
-        setMessage({
-          kind: "error",
-          text: "Este email no existe en Cinerian. Revisá que esté bien escrito antes de crear una cuenta nueva."
-        });
         return;
       }
 
@@ -150,7 +146,7 @@ export function AuthPanel({ isSupabaseReady }: AuthPanelProps) {
     event.preventDefault();
 
     if (step === "request") {
-      await requestEmailSignIn();
+      if (!requiresAccountConfirmation) await requestEmailSignIn();
       return;
     }
 
@@ -213,7 +209,7 @@ export function AuthPanel({ isSupabaseReady }: AuthPanelProps) {
 
   return (
     <section className="auth-panel">
-      <h2>{step === "verify" ? "Revisá tu email" : "Entrá a Cinerian"}</h2>
+      <h2>{step === "verify" ? "Revisá tu email" : requiresAccountConfirmation ? "Creá tu cuenta" : "Entrá a Cinerian"}</h2>
 
       <form className="auth-form" onSubmit={handleSubmit}>
         {step === "verify" ? (
@@ -223,7 +219,22 @@ export function AuthPanel({ isSupabaseReady }: AuthPanelProps) {
           </p>
         ) : null}
 
-        {step === "request" ? (
+        {step === "request" && requiresAccountConfirmation ? (
+          <div className="auth-account-confirmation">
+            <strong>¿Querés crear una cuenta con {email}?</strong>
+            <p>Te enviaremos un código y un enlace a ese correo para confirmar que es tuyo.</p>
+            <button type="button" autoFocus className="primary-button"
+              onClick={() => void requestEmailSignIn(true)} disabled={isSubmitting}>
+              {isSubmitting ? "Enviando..." : "Sí, crear cuenta y enviar código"}
+            </button>
+            <button type="button" className="text-button" disabled={isSubmitting} onClick={() => {
+              setRequiresAccountConfirmation(false);
+              setMessage(null);
+            }}>
+              Cambiar email
+            </button>
+          </div>
+        ) : step === "request" ? (
           <>
             <label className="auth-field" htmlFor="auth-email">
               <span className="sr-only">Email</span>
@@ -236,7 +247,6 @@ export function AuthPanel({ isSupabaseReady }: AuthPanelProps) {
                 value={email}
                 onChange={(event) => {
                   setEmail(event.target.value);
-                  setRequiresAccountConfirmation(false);
                 }}
                 placeholder="Tu email"
                 required
@@ -252,21 +262,6 @@ export function AuthPanel({ isSupabaseReady }: AuthPanelProps) {
             <p className="auth-hint">
               Sin contraseña. Si es tu primera vez, confirmamos antes de crear tu cuenta.
             </p>
-
-            {requiresAccountConfirmation ? (
-              <div className="auth-account-confirmation">
-                <strong>¿Querés crear una cuenta con {email}?</strong>
-                <p>Te enviaremos un código y un link a ese correo para confirmar que es tuyo.</p>
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={() => void requestEmailSignIn(true)}
-                  disabled={isSubmitting}
-                >
-                  {isSubmitting ? "Enviando..." : "Sí, crear cuenta y enviar código"}
-                </button>
-              </div>
-            ) : null}
           </>
         ) : (
           <>

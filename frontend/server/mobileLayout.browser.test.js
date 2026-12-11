@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { createServer } from "vite";
+import { build, createServer } from "vite";
 
 const chromePath = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
@@ -298,6 +298,111 @@ const desktopHeaderMarkup = (open) => `<div class="app-shell app-shell--immersiv
   </div>
 </header></div>`;
 
+async function measureLayout(browser, width, height, markup, measure) {
+  await browser.send("Emulation.setDeviceMetricsOverride", {
+    width, height, screenWidth: width, screenHeight: height, deviceScaleFactor: 1, mobile: true
+  });
+  const { result, exceptionDetails } = await browser.send("Runtime.evaluate", {
+    expression: `document.querySelector('#root').innerHTML = ${JSON.stringify(markup)}; (${measure})()`,
+    returnByValue: true
+  });
+  assert.ok(!exceptionDetails, exceptionDetails?.exception?.description);
+  return result.value;
+}
+
+test("el dock inferior no intercepta el encabezado y los títulos largos no ensanchan los pósters", { skip: !existsSync(chromePath) }, async () => {
+  const browser = await connectChrome();
+  try {
+    for (const [width, height] of [[680, 390], [681, 390], [768, 1024], [844, 390], [900, 420]]) {
+      const header = await measureLayout(browser, width, height, desktopHeaderMarkup(false), () => {
+        const dock = document.querySelector(".dock").getBoundingClientRect();
+        const controls = [".app-notifications-button", ".app-topbar__search-trigger"];
+        return {
+          bottom: dock.bottom,
+          clear: controls.every((selector) => {
+            const el = document.querySelector(selector);
+            const r = el.getBoundingClientRect();
+            return r.bottom <= dock.top && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          })
+        };
+      });
+      assert.ok(header.clear && header.bottom <= height, `${width}px: el dock intercepta la barra superior`);
+    }
+    const card = (title) => `<div class="title-card__poster-wrap"></div><button class="title-card__title media-linklike">${title}</button>`;
+    const library = watchlistMarkup.replace(">Película<", ">" + card("Corto") + "<")
+      .replace(">Serie<", ">" + card("Una noche inolvidable en la ciudad de los recuerdos olvidados") + "<");
+    const cards = await measureLayout(browser, 768, 1024, library, () =>
+      [...document.querySelectorAll(".title-card")].map((el) => ({
+        width: el.clientWidth, poster: el.firstElementChild.clientWidth, title: el.lastElementChild.clientWidth
+      }))
+    );
+    assert.equal(cards.length, 2);
+    assert.ok(cards[0].poster > 0 && cards[0].poster === cards[1].poster);
+    assert.ok(cards.every(({ width, poster, title }) => poster <= width && title <= width));
+  } finally {
+    browser.close();
+  }
+});
+
+test("la sinopsis queda completa y accesible antes de las reacciones en pantallas bajas", { skip: !existsSync(chromePath) }, async () => {
+  const browser = await connectChrome();
+  try {
+    for (const [width, height] of [[320, 480], [320, 568], [375, 667]]) {
+      const markup = hybridMarkup("backdrop").replace("height:800px", `height:${height - 140}px`);
+      const visible = await measureLayout(browser, width, height, markup, () => {
+        const button = document.querySelector(".discover-synopsis-button");
+        const current = document.querySelector(".discover-trailer__current");
+        current.scrollTop = current.scrollHeight;
+        const r = button.getBoundingClientRect();
+        const stage = document.querySelector(".discover-trailer__stage").getBoundingClientRect();
+        const media = document.querySelector(".discover-trailer__media").getBoundingClientRect();
+        return r.top >= stage.top && r.bottom <= stage.bottom + 1 && Math.abs(media.width / media.height - 16 / 9) < 0.02 &&
+          document.elementFromPoint(r.x + r.width / 2, r.bottom - 2) === button;
+      });
+      assert.ok(visible, `${width}px: recorte de la sinopsis o imagen deformada`);
+    }
+  } finally {
+    browser.close();
+  }
+});
+
+test("un diálogo impide enfocar el fondo y Escape devuelve el foco al origen", { skip: !existsSync(chromePath) }, async () => {
+  const [bundle] = await build({
+    configFile: false, envFile: false, logLevel: "silent",
+    define: { "process.env.NODE_ENV": JSON.stringify("production") },
+    esbuild: { jsx: "automatic", jsxDev: false },
+    build: { write: false, lib: { entry: "server/modalHarness.jsx", formats: ["iife"], name: "ModalTest" } }
+  });
+  const browser = await connectChrome();
+  const evaluate = async (expression) => {
+    const { result, exceptionDetails } = await browser.send("Runtime.evaluate", { expression, returnByValue: true });
+    assert.ok(!exceptionDetails, exceptionDetails?.exception?.description);
+    return result.value;
+  };
+  async function waitFor(expression) {
+    for (let i = 0; i < 60; i++) {
+      if (await evaluate(expression)) return;
+      await delay(25);
+    }
+    assert.fail(expression);
+  }
+  try {
+    await evaluate(bundle.output[0].code);
+    await waitFor("!!document.querySelector('#open')");
+    await evaluate("document.querySelector('#open').focus(); document.querySelector('#open').click()");
+    await waitFor("!!document.querySelector('dialog:modal')");
+    await evaluate("document.querySelector('#behind').focus()");
+    assert.equal(await evaluate("document.activeElement.closest('dialog:modal') !== null"), true);
+    for (const type of ["keyDown", "keyUp"]) {
+      await browser.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    }
+    await waitFor("!document.querySelector('dialog')");
+    assert.equal(await evaluate("!document.querySelector('dialog') && document.activeElement.id === 'open'"), true);
+  } finally {
+    browser.close();
+  }
+});
+
 test("en desktop el buscador abierto ocupa el header, entre Watchlist y las notificaciones", { skip: !existsSync(chromePath) }, async () => {
   const browser = await connectChrome();
   try {
@@ -321,19 +426,81 @@ test("en desktop el buscador abierto ocupa el header, entre Watchlist y las noti
   } finally { browser.close(); }
 });
 
+test("el editor mantiene el cierre al enfocar campos con texto ampliado", { skip: !existsSync(chromePath) }, async () => {
+  const browser = await connectChrome();
+  try {
+    const markup = `<div class="media-modal profile-editor-modal">
+      <div class="profile-editor-modal__toolbar"><h3>Editar perfil</h3><button class="media-modal__back">×</button></div>
+      <form class="profile-editor"><div style="height:1100px"></div><input aria-label="Nombre"><div style="height:700px"></div></form>
+    </div>`;
+    const state = await measureLayout(browser, 320, 568, markup, () => {
+      document.documentElement.style.fontSize = "150%";
+      const field = document.querySelector(".profile-editor input");
+      const close = document.querySelector(".media-modal__back");
+      const top = close.getBoundingClientRect().top;
+      field.focus();
+      field.scrollIntoView({ block: "start" });
+      const rect = close.getBoundingClientRect();
+      return {
+        pinned: rect.top === top && rect.top >= 0 && field.form.scrollTop > 0,
+        usable: document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === close,
+        visible: field.getBoundingClientRect().top >= rect.bottom
+      };
+    });
+    assert.deepEqual(state, { pinned: true, usable: true, visible: true });
+  } finally {
+    browser.close();
+  }
+});
+
+test("el contador de Descubrí y Quitar de Viendo caben en el ancho disponible", { skip: !existsSync(chromePath) }, async () => {
+  const browser = await connectChrome();
+  try {
+    const discover = hybridMarkup("backdrop").replace(">Filtros</button>", '><span class="discover-filterbar__count">9+</span></button>');
+    const watching = `<section class="profile-watching"><div class="profile-watching__list">
+      <article class="profile-watching-card">
+        <div class="detail-poster"></div>
+        <div class="profile-watching-card__copy"><div class="profile-watching-card__topline">
+          <div><strong>Una temporada con un nombre muy largo</strong><span>Serie · 2024 · En curso</span></div>
+          <button class="profile-grid__remove">Quitar</button>
+        </div></div>
+      </article>
+    </div></section>`;
+    for (const width of [320, 375, 768, 1440]) {
+      const card = await measureLayout(browser, width, 800, `<div style="padding-inline:16px">${watching}</div>`, () => {
+        const bounds = document.querySelector(".profile-watching-card").getBoundingClientRect();
+        const action = document.querySelector(".profile-grid__remove").getBoundingClientRect();
+        return { width: bounds.width, fits: action.right <= bounds.right && action.bottom <= bounds.bottom };
+      });
+      assert.ok(card.fits && card.width < 900, `${width}px: botón fuera de la tarjeta o columna demasiado ancha`);
+      if (width <= 900) {
+        const visible = await measureLayout(browser, width, 800, discover, () => {
+          const count = document.querySelector(".discover-filterbar__count");
+          const r = count.getBoundingClientRect();
+          return r.width > 0 && r.top >= 0 && r.right <= innerWidth &&
+            count.closest("button").contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        });
+        assert.ok(visible, `${width}px: contador de filtros recortado`);
+      }
+    }
+  } finally {
+    browser.close();
+  }
+});
+
 test("la guía de instalación cabe sobre el dock móvil sin desbordar", { skip: !existsSync(chromePath) }, async () => {
   const browser = await connectChrome();
   try {
     const step = (title, description) => `<li><span class="install-guide__step-icon"><svg viewBox="0 0 24 24"><path d="M12 16V3m0 0L8 7m4-4 4 4M5 12v8h14v-8"></path></svg></span><div class="install-guide__step-copy"><strong>${title}</strong><span>${description}</span></div></li>`;
     const shell = `<div class="app-shell app-shell--immersive"><header class="app-topbar"><nav class="dock"><div class="dock__items"><div class="dock__nav"><button class="dock__button">Descubrí</button><button class="dock__button">En común</button><button class="dock__button">Viendo</button><button class="dock__button">Watchlist</button><button class="dock__button">Perfil</button></div></div></nav></header></div>`;
-    for (const width of [320, 375, 390, 402, 1024]) {
-      await browser.send("Emulation.setDeviceMetricsOverride", { width, height: 800, screenWidth: width, screenHeight: 800, deviceScaleFactor: 1, mobile: width < 901 });
+    for (const [width, height] of [[320, 568], [375, 800], [390, 800], [402, 800], [568, 320], [844, 390], [1024, 800]]) {
+      await browser.send("Emulation.setDeviceMetricsOverride", { width, height, screenWidth: width, screenHeight: height, deviceScaleFactor: 1, mobile: width < 901 });
       for (const variant of ["iphone", "ipad", "ios-other", "android-native", "android-manual"]) {
         const apple = variant === "iphone" || variant === "ipad" || variant === "ios-other";
         const steps = apple ? `${variant === "ios-other" ? step("Abrí Safari", "Copiá la dirección de Cinerian y abrila en Safari.") : ""}${step("Tocá Compartir", "Desde el menú de Safari. También puede estar en la barra de direcciones.")}${step("Agregar a inicio", "Buscá esta opción en el menú. Puede decir «Agregar a pantalla de inicio».")}${step("Tocá Agregar", `¡Listo! Ya tenés Cinerian en tu ${variant === "ipad" ? "iPad" : "iPhone"}.`)}` : variant === "android-native" ? step("Agregala a tu inicio", "Tocá el botón de abajo para instalarla.") : `${step("Abrí el menú", "Buscá el menú de tu navegador.")}${step("Instalar app", "Elegí Instalar app o Agregar a pantalla principal. Si no aparece, probá desde Chrome.")}`;
         const markup = `${shell}<aside class="install-guide" role="dialog" aria-modal="false"><button class="install-guide__close">×</button><div class="install-guide__heading"><img src="${new URL("../public/icon-192.png", import.meta.url).href}" width="44" height="44"><div><h2>Instalá Cinerian</h2><p class="install-guide__subtitle">Tu próxima película, a un toque</p></div></div><ol class="install-guide__steps">${steps}</ol><div class="install-guide__actions"><button class="install-guide__install">${variant === "android-native" ? "Instalar Cinerian" : "¡Entendido!"}</button><button class="install-guide__later">Ahora no</button></div></aside>`;
         const { result } = await browser.send("Runtime.evaluate", {
-          expression: `(() => { document.querySelector('#root').innerHTML = ${JSON.stringify(markup)}; const guide = document.querySelector('.install-guide'); const dock = document.querySelector('.app-topbar .dock'); const r = guide.getBoundingClientRect(); const rows = [...guide.querySelectorAll('.install-guide__steps li')].map((li) => { const icon = li.querySelector('.install-guide__step-icon').getBoundingClientRect(); const copy = li.querySelector('.install-guide__step-copy').getBoundingClientRect(); const title = li.querySelector('strong').getBoundingClientRect(); const description = li.querySelector('.install-guide__step-copy span').getBoundingClientRect(); return { columns: getComputedStyle(li).gridTemplateColumns.split(' ').length, iconRight: icon.right, copyLeft: copy.left, titleBottom: title.bottom, descriptionTop: description.top, copyRight: copy.right }; }); const primary = guide.querySelector('.install-guide__install').getBoundingClientRect(); const secondary = guide.querySelector('.install-guide__later').getBoundingClientRect(); return { display: getComputedStyle(guide).display, left: r.left, right: r.right, top: r.top, bottom: r.bottom, dockTop: dock.getBoundingClientRect().top, pageWidth: document.documentElement.scrollWidth, closeWidth: guide.querySelector('.install-guide__close').getBoundingClientRect().width, rows, primaryWidth: primary.width, guideInnerWidth: guide.clientWidth - parseFloat(getComputedStyle(guide).paddingLeft) - parseFloat(getComputedStyle(guide).paddingRight), primaryBottom: primary.bottom, secondaryTop: secondary.top }; })()`,
+          expression: `(() => { document.querySelector('#root').innerHTML = ${JSON.stringify(markup)}; const guide = document.querySelector('.install-guide'); const dock = document.querySelector('.app-topbar .dock'); const r = guide.getBoundingClientRect(); const rows = [...guide.querySelectorAll('.install-guide__steps li')].map((li) => { const icon = li.querySelector('.install-guide__step-icon').getBoundingClientRect(); const copy = li.querySelector('.install-guide__step-copy').getBoundingClientRect(); const title = li.querySelector('strong').getBoundingClientRect(); const description = li.querySelector('.install-guide__step-copy span').getBoundingClientRect(); return { columns: getComputedStyle(li).gridTemplateColumns.split(' ').length, iconRight: icon.right, copyLeft: copy.left, titleBottom: title.bottom, descriptionTop: description.top, copyRight: copy.right }; }); const primary = guide.querySelector('.install-guide__install').getBoundingClientRect(); const secondary = guide.querySelector('.install-guide__later').getBoundingClientRect(); return { display: getComputedStyle(guide).display, left: r.left, right: r.right, top: r.top, bottom: r.bottom, dockTop: dock.getBoundingClientRect().top, pageWidth: document.documentElement.scrollWidth, closeWidth: guide.querySelector('.install-guide__close').getBoundingClientRect().width, rows, primaryWidth: primary.width, guideInnerWidth: guide.clientWidth - parseFloat(getComputedStyle(guide).paddingLeft) - parseFloat(getComputedStyle(guide).paddingRight), stepsHeight: guide.querySelector('.install-guide__steps').clientHeight, primary: primary.toJSON(), secondary: secondary.toJSON() }; })()`,
           returnByValue: true
         });
         const m = result.value;
@@ -342,8 +509,14 @@ test("la guía de instalación cabe sobre el dock móvil sin desbordar", { skip:
         assert.ok(m.top >= 0 && (width >= 901 || m.bottom <= m.dockTop), `${width}px/${variant}: guía pisa el dock ${JSON.stringify(m)}`);
         assert.ok(m.pageWidth <= width, `${width}px/${variant}: hay scroll horizontal`);
         assert.ok(m.closeWidth >= 44, `${width}px/${variant}: cierre difícil de tocar`);
-        assert.ok(Math.abs(m.primaryWidth - m.guideInnerWidth) <= 1, `${width}px/${variant}: acción principal no ocupa todo el ancho ${JSON.stringify(m)}`);
-        assert.ok(m.secondaryTop >= m.primaryBottom, `${width}px/${variant}: acciones superpuestas`);
+        assert.ok(m.stepsHeight >= 36, `${width}px/${variant}: pasos inaccesibles`);
+        assert.ok(m.secondary.bottom <= m.bottom && m.primary.bottom <= m.bottom, `${width}px/${variant}: acción recortada`);
+        if (height <= 480) {
+          assert.ok(m.primary.right <= m.secondary.left, `${width}px/${variant}: acciones superpuestas`);
+        } else {
+          assert.ok(Math.abs(m.primaryWidth - m.guideInnerWidth) <= 1, `${width}px/${variant}: acción principal no ocupa todo el ancho`);
+          assert.ok(m.secondary.top >= m.primary.bottom, `${width}px/${variant}: acciones superpuestas`);
+        }
         for (const row of m.rows) {
           assert.equal(row.columns, 2, `${width}px/${variant}: el paso no tiene dos columnas`);
           assert.ok(row.iconRight < row.copyLeft && row.copyRight <= m.right, `${width}px/${variant}: icono y texto se superponen`);

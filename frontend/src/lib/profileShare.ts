@@ -10,6 +10,16 @@ export function buildSharedProfilePath(username: string) {
   return `/u/${slugifyUsername(username)}`;
 }
 
+export function buildWatchlistComparisonPath(username: string) {
+  return `${buildSharedProfilePath(username)}?tab=mutual-likes&compare=watchlist`;
+}
+
+export function requestedComparison(search: string) {
+  const params = new URLSearchParams(search);
+  return params.get("tab") === "mutual-likes" && params.get("compare") === "watchlist"
+    ? "watchlist" : "watched";
+}
+
 export function buildSharedProfileUrl(username: string) {
   if (typeof window === "undefined") {
     return buildSharedProfilePath(username);

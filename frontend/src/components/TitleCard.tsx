@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { isRatedReaction, type RatedReaction, type RecommendationReaction } from "../lib/reactions";
 import { WatchNowRow } from "./WatchNowRow";
+import { CatalogPoster } from "./CatalogPoster";
 import type { ProfileSummary } from "../lib/auth";
 import type { DiscoveryItem } from "../types";
 
@@ -20,8 +21,6 @@ type TitleCardProps = {
   onRemove?: () => void;
   removeLabel?: string;
   isRemoving?: boolean;
-  /** De quien es el puntaje del poster ("TMDB"): sin esto es solo una estrella. */
-  scoreSource?: string;
   /** Duracion o temporadas: lo que ayuda a decidir si la mirás hoy. */
   showLength?: boolean;
   /** Personas que seguis y que tambien la tienen guardada. */
@@ -106,7 +105,6 @@ export function TitleCard({
   onRemove,
   removeLabel = "Quitar",
   isRemoving = false,
-  scoreSource,
   showLength = false,
   friends = [],
   quickActions = [],
@@ -130,7 +128,7 @@ export function TitleCard({
     }
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog:modal")) {
         setMenuState("closed");
       }
     }
@@ -175,33 +173,15 @@ export function TitleCard({
   return (
     <article
       ref={cardRef}
+      data-library-key={`${item.mediaType}:${item.id}`}
       className={`title-card ${menuState !== "closed" ? "is-menu-open" : ""} ${
         quickActions.length ? "has-quick-actions" : ""
       } ${isHighlighted ? "is-highlighted" : ""}`}
     >
       <div className="title-card__poster-wrap">
-        <img
-          src={item.posterUrl}
-          alt={item.title}
-          className="title-card__poster"
-          onClick={onOpenDetails}
-        />
-
-        {item.score > 0 ? (
-          <span
-            className="title-card__score"
-            title={scoreSource === "TMDB" ? "Puntaje de TMDB (The Movie Database)" : undefined}
-          >
-            {scoreSource ? (
-              <span className="title-card__score-source">{scoreSource}</span>
-            ) : (
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.7 7-6.3-3.8-6.3 3.8 1.7-7-5.4-4.7 7.1-.6z" />
-              </svg>
-            )}
-            {item.score.toFixed(1)}
-          </span>
-        ) : null}
+        <button type="button" className="title-card__open" onClick={onOpenDetails} aria-label={`Ver detalles de ${item.title}`}>
+          <CatalogPoster item={item} />
+        </button>
 
         {posterFooter ? (
           <div className="title-card__poster-footer">
