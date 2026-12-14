@@ -69,7 +69,7 @@ async function connectChrome() {
   }
 }
 
-const chatMarkup = `<div class="app-shell app-shell--immersive" style="--inbox-visible-height:800px;--inbox-viewport-top:0px">
+const chatMarkup = `<div class="app-shell app-shell--immersive" style="--app-visible-height:800px">
   <header class="app-topbar"><div class="app-topbar__navigation"><button class="app-topbar__brand">Cinerian</button></div><div class="app-topbar__actions"><button class="app-topbar__avatar">Perfil</button></div></header><div class="workspace-grid"><main class="workspace-content workspace-content--inbox"><div>
   <section class="feed-shell inbox-shell is-thread-open-mobile"><div class="feed-main inbox-main"><div class="inbox-category-tabs"></div>
   <div class="inbox-body is-mobile-thread-open"><div class="inbox-layout is-mobile"><div class="inbox-thread-column is-hidden-mobile"></div>
@@ -195,28 +195,30 @@ test("el hilo mantiene cabecera y compositor visibles mientras solo se desplazan
 
       await browser.send("Emulation.setDeviceMetricsOverride", { width, height: 500, screenWidth: width, screenHeight: 800, deviceScaleFactor: 1, mobile: true });
       const keyboard = await browser.send("Runtime.evaluate", {
-        expression: "(() => { document.querySelector('.app-shell--immersive').style.setProperty('--inbox-visible-height', '500px'); document.querySelector('.inbox-thread-view__composer input').focus(); return { appHeaderBottom: document.querySelector('.app-topbar').getBoundingClientRect().bottom, headerTop: document.querySelector('.inbox-thread-view__summary').getBoundingClientRect().top, composerBottom: document.querySelector('.inbox-thread-view__composer').getBoundingClientRect().bottom, messagesScrollable: document.querySelector('.inbox-thread-view__messages').scrollHeight > document.querySelector('.inbox-thread-view__messages').clientHeight }; })()",
+        expression: "(() => { const shell = document.querySelector('.app-shell--immersive'); shell.style.setProperty('--app-visible-height', '500px'); document.querySelector('.inbox-thread-view__composer input').focus(); return { shellTop: shell.getBoundingClientRect().top, appHeaderBottom: document.querySelector('.app-topbar').getBoundingClientRect().bottom, headerTop: document.querySelector('.inbox-thread-view__summary').getBoundingClientRect().top, composerBottom: document.querySelector('.inbox-thread-view__composer').getBoundingClientRect().bottom, messagesScrollable: document.querySelector('.inbox-thread-view__messages').scrollHeight > document.querySelector('.inbox-thread-view__messages').clientHeight }; })()",
         returnByValue: true
       });
       assert.ok(keyboard.result.value.headerTop >= keyboard.result.value.appHeaderBottom, `${width}px: teclado recortó la cabecera`);
+      assert.equal(keyboard.result.value.shellTop, 0, `${width}px: el shell no debe sumar el paneo del navegador`);
       assert.ok(keyboard.result.value.composerBottom <= 500, `${width}px: teclado tapó el compositor: ${JSON.stringify(keyboard.result.value)}`);
       assert.equal(keyboard.result.value.messagesScrollable, true);
 
       await browser.send("Emulation.setDeviceMetricsOverride", { width, height: 800, screenWidth: width, screenHeight: 800, deviceScaleFactor: 1, mobile: true });
       const returnToThread = await browser.send("Runtime.evaluate", {
-        expression: "(() => { document.querySelector('.app-shell--immersive').style.setProperty('--inbox-visible-height', '800px'); document.querySelector('.inbox-thread-view__title').textContent = 'Otra película recomendada'; const title = document.querySelector('.inbox-thread-view__title-button').getBoundingClientRect(); return { titleTop: title.top, titleBottom: title.bottom, appHeaderBottom: document.querySelector('.app-topbar').getBoundingClientRect().bottom }; })()",
+        expression: "(() => { document.querySelector('.inbox-thread-view__composer input').blur(); document.querySelector('.app-shell--immersive').style.setProperty('--app-visible-height', '800px'); document.querySelector('.inbox-thread-view__title').textContent = 'Otra película recomendada'; const title = document.querySelector('.inbox-thread-view__title-button').getBoundingClientRect(); return { titleTop: title.top, titleBottom: title.bottom, appHeaderBottom: document.querySelector('.app-topbar').getBoundingClientRect().bottom }; })()",
         returnByValue: true
       });
       assert.ok(returnToThread.result.value.titleTop >= returnToThread.result.value.appHeaderBottom, `${width}px: otra conversación se superpone con la barra`);
       assert.ok(returnToThread.result.value.titleBottom < 800);
 
-      const shiftedViewport = await browser.send("Runtime.evaluate", {
-        expression: "(() => { const shell = document.querySelector('.app-shell--immersive'); shell.style.setProperty('--inbox-viewport-top', '80px'); shell.style.setProperty('--inbox-visible-height', '500px'); const appHeader = document.querySelector('.app-topbar').getBoundingClientRect(); const summary = document.querySelector('.inbox-thread-view__summary').getBoundingClientRect(); const composer = document.querySelector('.inbox-thread-view__composer').getBoundingClientRect(); return { appHeaderTop: appHeader.top, appHeaderBottom: appHeader.bottom, summaryTop: summary.top, composerBottom: composer.bottom }; })()",
+      const isolatedHeight = await browser.send("Runtime.evaluate", {
+        expression: "(() => { const shell = document.querySelector('.app-shell--immersive'); const root = document.querySelector('#root'); const before = [getComputedStyle(document.body).height, getComputedStyle(root).height]; shell.style.setProperty('--app-visible-height', '500px'); shell.style.setProperty('--app-visible-top', '80px'); const composer = document.querySelector('.inbox-thread-view__composer').getBoundingClientRect(); return { before, after: [getComputedStyle(document.body).height, getComputedStyle(root).height], shellHeight: shell.getBoundingClientRect().height, shellTop: shell.getBoundingClientRect().top, composerBottom: composer.bottom }; })()",
         returnByValue: true
       });
-      assert.ok(shiftedViewport.result.value.appHeaderTop >= 80, `${width}px: barra fuera del viewport desplazado`);
-      assert.ok(shiftedViewport.result.value.summaryTop >= shiftedViewport.result.value.appHeaderBottom, `${width}px: hilo invade la barra con visualViewport desplazado`);
-      assert.ok(shiftedViewport.result.value.composerBottom <= 580, `${width}px: compositor fuera del viewport desplazado`);
+      assert.equal(isolatedHeight.result.value.shellHeight, 500);
+      assert.equal(isolatedHeight.result.value.shellTop, 80);
+      assert.ok(isolatedHeight.result.value.composerBottom <= 580);
+      assert.deepEqual(isolatedHeight.result.value.after, isolatedHeight.result.value.before, `${width}px: el hilo redimensiona el documento`);
     }
   } finally { browser.close(); }
 });

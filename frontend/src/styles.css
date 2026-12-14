@@ -8029,31 +8029,12 @@ dialog.modal-backdrop::backdrop {
     display: none;
   }
 
-  body.inbox-mobile-thread-open,
-  body.inbox-mobile-thread-open #root,
-  body.inbox-mobile-thread-open .app-shell,
-  body.inbox-mobile-thread-open .workspace-grid,
-  body.inbox-mobile-thread-open .workspace-content {
-    overflow: hidden;
-  }
-
-  /*
-    Un hilo abierto ocupa el viewport visible completo. El dock esta oculto en
-    este estado, asi que no se reserva su hueco ni se suma el padding del shell:
-    de otro modo el compositor queda por debajo del borde de la PWA.
-  */
-  body.inbox-mobile-thread-open,
-  body.inbox-mobile-thread-open #root,
-  body.inbox-mobile-thread-open .app-shell--immersive {
-    height: var(--inbox-visible-height, 100dvh);
-    min-height: var(--inbox-visible-height, 100dvh);
-  }
-
+  /* Only the thread frame follows the keyboard. Clipping the document also clips the panned frame in iOS. */
   body.inbox-mobile-thread-open .app-shell--immersive {
     position: fixed;
-    top: var(--inbox-viewport-top, 0px);
-    right: 0;
-    left: 0;
+    inset: var(--app-visible-top, 0px) 0 auto;
+    height: var(--app-visible-height, 100dvh);
+    min-height: 0;
     display: flex;
     flex-direction: column;
     width: 100%;

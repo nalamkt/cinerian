@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 const styles = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
 const inbox = readFileSync(new URL("../src/components/InboxPanel.tsx", import.meta.url), "utf8");
+const viewportHeight = readFileSync(new URL("../src/hooks/useVisualViewportFrame.ts", import.meta.url), "utf8");
 const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
 const index = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
@@ -22,9 +23,11 @@ test("el chat conserva el encabezado y desplaza solo los mensajes", () => {
   assert.match(inbox, /const container = messagesContainerRef\.current;\s*if \(container\) container\.scrollTop = container\.scrollHeight;/);
   assert.match(inbox, /className="inbox-thread-view__messages" ref=\{messagesContainerRef\}/);
   assert.doesNotMatch(inbox, /messagesEndRef|scrollIntoView\(\{ block: "end" \}\)|window\.scrollTo\(0, 0\)/);
-  assert.match(inbox, /const visibleTop = Math\.round\(viewport\?\.offsetTop \?\? 0\)/);
-  assert.match(inbox, /setProperty\("--inbox-viewport-top", `\$\{visibleTop\}px`\)/);
-  assert.match(styles, /body\.inbox-mobile-thread-open \.app-shell--immersive \{\s*position: fixed;\s*top: var\(--inbox-viewport-top, 0px\);/);
+  assert.match(inbox, /useVisualViewportFrame\(isShowingMobileThread\)/);
+  assert.match(viewportHeight, /viewport\?\.scale === 1/);
+  assert.match(viewportHeight, /unzoomed \? viewport\.height : window\.innerHeight/);
+  assert.doesNotMatch(inbox, /visualViewport|--inbox-viewport-top/);
+  assert.match(styles, /body\.inbox-mobile-thread-open \.app-shell--immersive \{\s*position: fixed;\s*inset: var\(--app-visible-top, 0px\) 0 auto;\s*height: var\(--app-visible-height, 100dvh\);/);
   assert.match(styles, /\.inbox-thread-view__messages \{\s*flex: 1 1 auto;\s*min-height: 0;[\s\S]*?overflow-y: auto;/);
 });
 

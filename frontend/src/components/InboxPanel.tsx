@@ -21,6 +21,7 @@ import {
 import { useMediaDetails } from "./MediaDetailsModal";
 import { ModalBackdrop } from "./ModalBackdrop";
 import { LoadingState } from "./LoadingState";
+import { useVisualViewportFrame } from "../hooks/useVisualViewportFrame";
 import { InboxCategoryTabs, InboxCommentList } from "./InboxActivity";
 import { activityTargetCategory, type ActivityTarget } from "../lib/activity";
 import { isImeConfirmingEnter } from "../lib/ime";
@@ -573,33 +574,7 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
     };
   }, [isShowingMobileThread]);
 
-  useLayoutEffect(() => {
-    if (!isShowingMobileThread || typeof window === "undefined") {
-      return;
-    }
-
-    const viewport = window.visualViewport;
-    // Safari may pan the visual viewport when the keyboard opens.
-    const syncVisibleViewport = () => {
-      const visibleHeight = Math.round(viewport ? viewport.height : window.innerHeight);
-      const visibleTop = Math.round(viewport?.offsetTop ?? 0);
-      document.documentElement.style.setProperty("--inbox-visible-height", `${visibleHeight}px`);
-      document.documentElement.style.setProperty("--inbox-viewport-top", `${visibleTop}px`);
-    };
-
-    syncVisibleViewport();
-    viewport?.addEventListener("resize", syncVisibleViewport);
-    viewport?.addEventListener("scroll", syncVisibleViewport);
-    window.addEventListener("resize", syncVisibleViewport);
-
-    return () => {
-      viewport?.removeEventListener("resize", syncVisibleViewport);
-      viewport?.removeEventListener("scroll", syncVisibleViewport);
-      window.removeEventListener("resize", syncVisibleViewport);
-      document.documentElement.style.removeProperty("--inbox-visible-height");
-      document.documentElement.style.removeProperty("--inbox-viewport-top");
-    };
-  }, [isShowingMobileThread]);
+  useVisualViewportFrame(isShowingMobileThread);
 
   async function handleSetReadState(message: RecommendationMessage, read: boolean) {
     try {
@@ -815,6 +790,7 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
   }
 
   function closeMobileThread() {
+    composerRef.current?.blur();
     setThreadSwipeOffset(0);
     setIsThreadSwipeAnimating(false);
     setActiveMessageId(null);
