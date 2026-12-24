@@ -1,4 +1,4 @@
-import type { MediaType } from "../types";
+import type { EpisodeReference, MediaType } from "../types";
 
 type ShareableMediaReference = {
   id: number;
@@ -59,31 +59,53 @@ export function parseSharedMediaPath(pathname: string) {
   };
 }
 
-export async function shareMediaLink(item: ShareableMediaReference): Promise<"shared" | "copied"> {
-  const url = buildSharedMediaUrl(item);
-  const text = `Mira ${item.title} en Cinerian`;
+export function sharedEpisodeNumbers(search: string) {
+  const params = new URLSearchParams(search);
+  const season = params.get("season");
+  const episode = params.get("episode");
+  if (!season || !episode || !/^\d{1,4}$/.test(season) || !/^[1-9]\d{0,4}$/.test(episode)) return null;
+  return { seasonNumber: Number(season), episodeNumber: Number(episode) };
+}
+
+export function shareEpisodeLink(ref: EpisodeReference, name: string) {
+  const url = new URL(buildSharedMediaUrl({ id: ref.showId, mediaType: "tv", title: ref.showTitle }));
+  url.searchParams.set("season", String(ref.seasonNumber));
+  url.searchParams.set("episode", String(ref.episodeNumber));
+  return shareLink(`${ref.showTitle} · T${ref.seasonNumber}E${ref.episodeNumber}: ${name}`, url.href);
+}
+
+export function shareMediaLink(item: ShareableMediaReference) {
+  return shareLink(item.title, buildSharedMediaUrl(item));
+}
+
+async function shareLink(title: string, url: string) {
+  const text = `Mirá ${title} en Cinerian`;
 
   if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
     try {
       await navigator.share({
-        title: item.title,
+        title,
         text,
         url
       });
       return "shared";
-    } catch {
-      return "copied";
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return "cancelled";
     }
   }
 
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(url);
-    return "copied";
+    try {
+      await navigator.clipboard.writeText(url);
+      return "copied";
+    } catch {
+      // Clipboard access can be unavailable in embedded browsers.
+    }
   }
 
   if (typeof window !== "undefined") {
     window.prompt("Copiá este link", url);
   }
 
-  return "copied";
+  return "manual";
 }

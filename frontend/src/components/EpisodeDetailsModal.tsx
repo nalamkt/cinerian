@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { getEpisodeDetails } from "../lib/tmdb";
+import { shareEpisodeLink } from "../lib/share";
 import {
   getEpisodeWatchedAt,
   hydrateWatchedEpisodes,
   setEpisodeWatched,
   subscribeToWatchedEpisodes
 } from "../lib/episodeWatched";
-import type { EpisodeReference } from "../types";
+import type { EpisodeReference, MediaDetails } from "../types";
 import { ModalBackdrop } from "./ModalBackdrop";
 
 type EpisodeDetailsModalProps = {
   reference: EpisodeReference | null;
+  series: MediaDetails | null;
   userId: string | null;
   onClose: () => void;
 };
@@ -25,13 +27,15 @@ function formatWatchedShort(iso: string | null): string {
   return `${day}/${month}/${year}`;
 }
 
-export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetailsModalProps) {
+export function EpisodeDetailsModal({ reference, series, userId, onClose }: EpisodeDetailsModalProps) {
+  const [shareStatus, setShareStatus] = useState("");
   const [details, setEpisode] = useState<Awaited<ReturnType<typeof getEpisodeDetails>>>(null);
   const episode = details ?? reference?.summary;
   const [loading, setLoading] = useState(false);
   const [watchedAt, setWatchedAt] = useState<string | null>(null);
 
   useEffect(() => {
+    setShareStatus("");
     if (!reference) {
       setEpisode(null);
       setWatchedAt(null);
@@ -80,13 +84,29 @@ export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetai
     const items: string[] = [];
     if (episode.airDateLabel) items.push(episode.airDateLabel);
     if (episode.runtimeLabel) items.push(episode.runtimeLabel);
-    if (episode.score) items.push(`TMDB ${episode.score.toFixed(1)}${details?.votes ? ` (${details.votes} votos)` : ""}`);
     if (isPilot) items.push("ESTRENO");
     return items;
-  }, [details, episode, isPilot]);
+  }, [episode, isPilot]);
 
   if (!reference) {
     return null;
+  }
+
+  const show = series?.id === reference.showId ? series : null;
+  const facts = [
+    ["Dirección", details?.direction],
+    ["Guion", details?.screenplay],
+    ["Serie creada por", show?.directorLabel],
+    ["País de la serie", show?.countryLabel],
+    ["Idioma original", show?.languageLabel],
+    ["Código de producción", details?.productionCode]
+  ].filter(([, value]) => value);
+
+  async function handleShare() {
+    if (!reference || !episode) return;
+    setShareStatus("");
+    const result = await shareEpisodeLink(reference, episode.name);
+    if (result === "copied") setShareStatus("Enlace copiado");
   }
 
   function handleToggleWatched() {
@@ -151,6 +171,12 @@ export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetai
                 {metaParts.length ? (
                   <p className="episode-modal__meta">{metaParts.join(" • ")}</p>
                 ) : null}
+                {episode.score > 0 && details?.votes !== 0 ? (
+                  <div className="media-modal__score-card is-accent episode-modal__rating">
+                    <strong>{episode.score.toFixed(1)}</strong>
+                    <span>TMDB{details?.votes ? ` · ${details.votes} ${details.votes === 1 ? "voto" : "votos"}` : ""}</span>
+                  </div>
+                ) : null}
                 {episode.overview ? (
                   <p className="episode-modal__overview">{details?.inEnglish ? "En inglés: " : ""}{episode.overview}</p>
                 ) : null}
@@ -164,10 +190,11 @@ export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetai
                   >
                     {watchedAt ? `Vista ${formatWatchedShort(watchedAt)}` : "Marcar vista"}
                   </button>
-                  <button type="button" className="episode-modal__action is-outline" disabled>
+                  <button type="button" className="episode-modal__action is-outline" onClick={handleShare}>
                     Compartir
                   </button>
                 </div>
+                {shareStatus ? <span role="status">{shareStatus}</span> : null}
 
                 {loading ? <p role="status">Buscando detalles…</p> : null}
                 {details ? <>
@@ -176,15 +203,38 @@ export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetai
                       {details.photos.map((src) => <img key={src} src={src} loading="lazy" alt="" />)}
                     </div>
                   ) : null}
-                  {([["Invitados", details.guests], ["Reparto", details.cast], ["Equipo técnico", details.crew]] as const)
+                  {([["Reparto", details.cast], ["Equipo técnico", details.crew]] as const)
                     .map(([label, people]) => people.length ? (
-                      <details key={label}>
-                        <summary>{label} ({people.length})</summary>
-                        <ul>{people.map((person) => <li key={person}>{person}</li>)}</ul>
-                      </details>
+                      <section key={label} aria-label={label}>
+                        <h3 className="section-eyebrow">{label}</h3>
+                        <div className="media-modal__cast media-modal__cast--carousel" tabIndex={0}>
+                          {people.map((person) => (
+                            <article className="media-modal__cast-card" key={person.key}>
+                              <div className="media-modal__cast-avatar" aria-hidden="true">
+                                {person.profileUrl ? <img loading="lazy" src={person.profileUrl} alt="" /> :
+                                  <span>{person.name.charAt(0).toUpperCase()}</span>}
+                              </div>
+                              <strong>{person.name}</strong>
+                              {person.roles.length ? <span>{person.roles.join(" · ")}</span> : null}
+                            </article>
+                          ))}
+                        </div>
+                      </section>
                     ) : null)}
-                  {details.productionCode ? <small>Código de producción: {details.productionCode}</small> : null}
                 </> : null}
+                {facts.length ? (
+                  <section aria-label="Datos técnicos">
+                    <h3 className="section-eyebrow">Datos técnicos</h3>
+                    <div className="media-modal__technical-grid">
+                      {facts.map(([label, value]) => (
+                        <article className="media-modal__technical-card" key={label}>
+                          <span>{label}</span>
+                          <strong>{value}</strong>
+                        </article>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
               </>
             ) : (
               <p className="media-modal__empty">No pudimos cargar este episodio.</p>

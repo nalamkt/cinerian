@@ -668,7 +668,12 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
             overview: opt.enrichEpisode ? "" : "Una historia de aventuras.",
             ...(opt.enrichEpisode ? {
               translations: { translations: [{ iso_639_1: "es", data: { overview: "Un regreso inesperado." } }] },
-              credits: { guest_stars: [{ name: "Eva Prueba", character: "Rosa" }] },
+              credits: {
+                cast: [{ id: 452, name: "Juana Prueba", character: "Ana", profile_path: "/actor.jpg" }],
+                guest_stars: [{ name: "Eva Prueba", character: "Rosa" }],
+                crew: [{ id: 24, name: "Inés Prueba", job: "Director" }]
+              },
+              production_code: "TEMP01",
               still_path: "/still.jpg", vote_count: 15, vote_average: 8.1
             } : {}),
             episode_number: 1,

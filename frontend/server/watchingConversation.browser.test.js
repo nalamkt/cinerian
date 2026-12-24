@@ -29,6 +29,30 @@ for (const engine of ["chromium", "webkit"]) {
     assert.equal(await page.getByText("Secreto del final").count(), 0);
   });
 
+  test(`Compartir episodio sin votos: cancelar o copiar el enlace (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 375, 812, "/share/tv/41-horizonte?season=6&episode=6");
+    const episode = page.getByRole("dialog", { name: "Detalle del episodio" });
+    await show(episode.getByText("Una historia de aventuras."));
+    assert.equal(await episode.locator(".episode-modal__rating").count(), 0);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "share", {
+        configurable: true, value: async () => { throw new DOMException("Cancelado", "AbortError"); }
+      });
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async (url) => { window.copiedEpisode = url; } }
+      });
+    });
+    await button(episode, "Compartir").click();
+    assert.equal(await page.evaluate(() => window.copiedEpisode), undefined);
+    assert.equal(await episode.getByText("Enlace copiado").count(), 0);
+    await page.evaluate(() => Object.defineProperty(navigator, "share", { value: undefined }));
+    await button(episode, "Compartir").click();
+    await show(episode.getByText("Enlace copiado"));
+    assert.match(await page.evaluate(() => window.copiedEpisode), /season=6&episode=6$/);
+  });
+
   test(`Ficha de episodio y regreso por capas desde un crédito (${engine})`, { skip: !playwright }, async (t) => {
     const browser = await playwright[engine].launch({ headless: true });
     t.after(() => browser.close());
@@ -37,8 +61,26 @@ for (const engine of ["chromium", "webkit"]) {
     await page.locator("button.media-modal__next-episode").click();
     const episode = page.getByRole("dialog", { name: "Detalle del episodio" });
     await show(episode.getByText("Un regreso inesperado."));
-    await episode.locator("summary").first().click();
-    await show(episode.getByText("Eva Prueba · Rosa"));
+    const cast = episode.getByRole("region", { name: "Reparto" });
+    await show(cast.getByText("Eva Prueba"));
+    await show(cast.getByText("Rosa"));
+    await show(cast.locator('img[src$="/actor.jpg"]'));
+    await show(episode.getByRole("region", { name: "Datos técnicos" }).getByText("Inés Prueba"));
+    await show(episode.getByText("TMDB · 15 votos"));
+    await show(episode.getByText("8.1"));
+    await page.evaluate(() => Object.defineProperty(navigator, "share", {
+      configurable: true, value: async ({ url }) => { window.sharedEpisode = url; }
+    }));
+    await button(episode, "Compartir").click();
+    const shared = new URL(await page.evaluate(() => window.sharedEpisode));
+    assert.match(shared.pathname, /^\/share\/tv\/41-/);
+    const code = await episode.locator("h2").textContent();
+    assert.ok(code.startsWith(shared.searchParams.get("season") + "x" + shared.searchParams.get("episode").padStart(2, "0")));
+    const landing = await visit(browser, 320, 740, shared.pathname + shared.search, "ok", { enrichEpisode: true });
+    const linked = landing.getByRole("dialog", { name: "Detalle del episodio" });
+    await show(linked.getByText(code, { exact: true }));
+    assert.equal(await linked.evaluate((el) => el.scrollWidth > el.clientWidth), false);
+    await landing.close();
     await button(episode, "Cerrar").click();
     await page.locator(".media-modal__cast-card").first().click();
     await page.locator(".talent-modal__credit").first().click();

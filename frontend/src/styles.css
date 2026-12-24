@@ -13979,10 +13979,19 @@ dialog.modal-backdrop::backdrop {
   border-radius: 12px;
 }
 
-.episode-modal__body summary {
-  cursor: pointer;
-  padding: 10px 0;
-  font-weight: 700;
+.episode-modal__rating {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-self: start;
+}
+
+.episode-modal__body section {
+  min-width: 0;
+}
+
+.episode-modal__body .media-modal__cast--carousel {
+  align-items: flex-start;
 }
 
 .episode-modal__body {

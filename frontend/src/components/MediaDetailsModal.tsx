@@ -26,7 +26,7 @@ import {
   type StoredReaction
 } from "../lib/reactions";
 import { buildWatchedPostBody } from "../lib/reviews";
-import { buildSharedMediaUrl, shareMediaLink } from "../lib/share";
+import { buildSharedMediaUrl, sharedEpisodeNumbers, shareMediaLink } from "../lib/share";
 import { getSeasonCast, getTitleById, getTitleDetails } from "../lib/tmdb";
 import type { EpisodeReference, MediaDetails, DiscoveryItem, TalentSearchItem } from "../types";
 
@@ -1447,6 +1447,7 @@ function MediaDetailsModal({
         </div>
         <EpisodeDetailsModal
           reference={activeEpisode}
+          series={details}
           userId={userId ?? null}
           onClose={() => setActiveEpisode(null)}
         />
@@ -1560,12 +1561,18 @@ export function MediaDetailsProvider({
 
 export function SharedMediaLanding({ item }: { item: MediaReference }) {
   const { details, isLoading, hasFailed } = useMediaDetailsData(item);
+  const [linkedEpisode, setLinkedEpisode] = useState(() =>
+    item.mediaType === "tv" && typeof window !== "undefined" ? sharedEpisodeNumbers(window.location.search) : null
+  );
+  const initialEpisode = useMemo(() => linkedEpisode && details
+    ? { ...linkedEpisode, showId: item.id, showTitle: details.title } : null, [linkedEpisode, details, item.id]);
   const [shareLabel, setShareLabel] = useState("Compartir");
   const [activeTalent, setActiveTalent] = useState<TalentSearchItem | null>(null);
   const [activeEpisode, setActiveEpisode] = useState<EpisodeReference | null>(null);
 
   async function handleShare() {
     const result = await shareMediaLink(details ? { ...item, title: details.title } : item);
+    if (result === "cancelled" || result === "manual") return;
     setShareLabel(result === "shared" ? "Compartido" : "Link copiado");
     window.setTimeout(() => setShareLabel("Compartir"), 1800);
   }
@@ -1609,9 +1616,19 @@ export function SharedMediaLanding({ item }: { item: MediaReference }) {
         </div>
       </div>
       <EpisodeDetailsModal
-        reference={activeEpisode}
+        reference={activeEpisode ?? initialEpisode}
+        series={details}
         userId={null}
-        onClose={() => setActiveEpisode(null)}
+        onClose={() => {
+          setActiveEpisode(null);
+          if (linkedEpisode) {
+            setLinkedEpisode(null);
+            const url = new URL(window.location.href);
+            url.searchParams.delete("season");
+            url.searchParams.delete("episode");
+            window.history.replaceState(window.history.state, "", url);
+          }
+        }}
       />
       <TalentDetailsModal
         item={activeTalent}

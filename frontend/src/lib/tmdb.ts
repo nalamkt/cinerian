@@ -2058,7 +2058,7 @@ function parseSeasons(payload: Record<string, unknown>): SeasonSummary[] {
     });
 }
 
-type EpisodePerson = { name: string; character?: string; job?: string };
+type EpisodePerson = { id?: number; name: string; character?: string; job?: string; profile_path?: string | null };
 type EpisodePayload = {
   id: number; name?: string; overview?: string; still_path?: string; air_date?: string;
   runtime?: number; vote_average?: number; vote_count?: number; production_code?: string;
@@ -2090,8 +2090,23 @@ export async function getEpisodeDetails(ref: import("../types").EpisodeReference
   const airDate = data.air_date || summary?.airDate || null;
   const stills = [...new Set([data.still_path, ...(data.images?.stills ?? []).map((s) => s.file_path)]
     .filter(Boolean).map((path) => imageBase + path))];
-  const people = (entries: EpisodePerson[] = []) => [...new Set(entries.filter((p) => p.name).map((p) =>
-    [p.name, p.character || p.job].filter(Boolean).join(" · ")))];
+  function people(entries: EpisodePerson[]) {
+    const cards = new Map<string, { name: string; profileUrl: string | null; roles: string[] }>();
+    for (const person of entries) {
+      if (!person.name?.trim()) continue;
+      const key = String(person.id ?? person.name);
+      const card = cards.get(key) ?? { name: person.name, profileUrl: null, roles: [] as string[] };
+      if (person.profile_path) card.profileUrl = profileBase + person.profile_path;
+      const role = person.character || (person.job && (CREW_JOB_TRANSLATIONS[person.job] ?? person.job));
+      if (role && !card.roles.includes(role)) card.roles.push(role);
+      cards.set(key, card);
+    }
+    return [...cards].map(([key, card]) => ({ key, ...card }));
+  }
+  const crew = [...(data.credits?.crew ?? []), ...(data.crew ?? [])];
+  const namesFor = (...jobs: string[]) => [...new Set(crew
+    .filter((person) => person.job && jobs.includes(person.job) && person.name)
+    .map((person) => person.name))].join(", ");
   return {
     id: data.id, seasonNumber, episodeNumber,
     name: name || data.name || summary?.name || `Episodio ${episodeNumber}`,
@@ -2101,9 +2116,10 @@ export async function getEpisodeDetails(ref: import("../types").EpisodeReference
     score: data.vote_average ?? summary?.score ?? 0, votes: data.vote_count,
     stillUrl: stills[0] || summary?.stillUrl || null, photos: stills.slice(1),
     productionCode: data.production_code,
-    guests: people(data.credits?.guest_stars ?? data.guest_stars),
-    cast: people(data.credits?.cast),
-    crew: people(data.credits?.crew ?? data.crew)
+    direction: namesFor("Director", "Co-Director"),
+    screenplay: namesFor("Writer", "Screenplay", "Teleplay", "Story"),
+    cast: people([...(data.credits?.cast ?? []), ...(data.credits?.guest_stars ?? []), ...(data.guest_stars ?? [])]),
+    crew: people(crew)
   };
 }
 
