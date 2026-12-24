@@ -65,6 +65,8 @@ import { argentinaToday, orderWatchingItems } from "../lib/watchingOrder";
 import { sharedWatchlistKeys } from "../lib/mutualWatchlist";
 const ResumeSeries = lazy(() => import("./ResumeSeries").then(({ ResumeSeries }) => ({ default: ResumeSeries })));
 const EMPTY_WATCHING: CurrentWatchingEntry[] = [];
+const ProfileComments = lazy(() => import("./ProfileComments"));
+const ContinueWatching = lazy(() => import("./ContinueWatching"));
 
 type ProfileTabsProps = {
   userId: string;
@@ -79,11 +81,11 @@ type ProfileTabsProps = {
   watchlistOnly?: boolean;
 };
 
-type TabId = "watched" | "watchlist" | "mutual-likes" | "watching" | "posts" | "ranking";
+type TabId = "watched" | "watchlist" | "mutual-likes" | "watching" | "posts" | "ranking" | "comments";
 
 function requestedProfileTab(): TabId {
   const tab = new URLSearchParams(window.location.search).get("tab");
-  return tab === "watchlist" || tab === "mutual-likes" || tab === "watching" || tab === "posts" || tab === "ranking"
+  return tab === "watchlist" || tab === "mutual-likes" || tab === "watching" || tab === "posts" || tab === "ranking" || tab === "comments"
     ? tab
     : "watched";
 }
@@ -240,6 +242,7 @@ const tabLabels: Record<TabId, string> = {
   "mutual-likes": "En común",
   watching: "Viendo",
   posts: "Posts",
+  comments: "Mis comentarios",
   ranking: "Mi Ranking"
 };
 
@@ -427,8 +430,9 @@ export function ProfileTabs({
       tabs.push("ranking");
     }
 
+    if (isOwnProfile || (viewerUserId && visibilitySettings?.showComments)) tabs.push("comments");
     return tabs;
-  }, [isOwnProfile, viewerUserId, visibilitySettings?.showWatched, visibilitySettings?.showWatchlist]);
+  }, [isOwnProfile, viewerUserId, visibilitySettings?.showWatched, visibilitySettings?.showWatchlist, visibilitySettings?.showComments]);
   const activeTab: TabId = watchlistOnly ? "watchlist" : watchingOnly ? "watching" : visibleTabs.includes(selectedTab) ? selectedTab : visibleTabs[0] ?? "posts";
   useEffect(() => {
     if (activeTab !== "watching" || !isActive) return;
@@ -1463,7 +1467,7 @@ export function ProfileTabs({
                 disabled={isComingSoon}
                 aria-label={isComingSoon ? "Posts: Próximamente" : undefined}
               >
-                {tabLabels[tab]}
+                {tab === "comments" && !isOwnProfile ? "Comentarios" : tabLabels[tab]}
                 {!isComingSoon && tabCounts[tab] !== undefined ? (
                   <span className="profile-tabs__switch-count">{tabCounts[tab]}</span>
                 ) : null}
@@ -1475,7 +1479,11 @@ export function ProfileTabs({
 
       {!readOnly && syncMessage ? <div className="inline-status" role="status">{syncMessage}</div> : null}
 
-      {isLoading && activeTab !== "watching" ? (
+      {activeTab === "comments" ? (
+        <Suspense fallback={<LoadingState label="Cargando comentarios…" />}>
+          {isActive && <ProfileComments key={userId} userId={userId} hiddenFromOthers={isOwnProfile && visibilitySettings?.showComments === false} />}
+        </Suspense>
+      ) : isLoading && activeTab !== "watching" ? (
         <LoadingState label={isOwnProfile ? "Cargando tu videoteca..." : "Cargando este perfil..."} />
       ) : activeTab === "watching" ? (
         <div className="profile-watching">
@@ -1551,6 +1559,7 @@ export function ProfileTabs({
 
           {isActive && isOwnProfile && profile?.id === userId ? (
             <Suspense fallback={null}>
+              <ContinueWatching key={`progress-${userId}`} userId={userId} />
               <ResumeSeries
                 key={userId}
                 userId={userId}

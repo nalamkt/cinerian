@@ -30,7 +30,7 @@ import { buildSharedMediaUrl, sharedEpisodeNumbers, shareMediaLink } from "../li
 import { getSeasonCast, getTitleById, getTitleDetails } from "../lib/tmdb";
 import type { EpisodeReference, MediaDetails, DiscoveryItem, TalentSearchItem } from "../types";
 
-export type MediaReference = Pick<DiscoveryItem, "id" | "mediaType" | "title"> & { thread?: { postId: string; commentId: string } };
+export type MediaReference = Pick<DiscoveryItem, "id" | "mediaType" | "title"> & { thread?: { postId: string; commentId?: string } };
 
 type MediaDetailsContextValue = {
   openMediaDetails: (item: MediaReference) => void;
@@ -852,7 +852,7 @@ export function MediaDetailsSheet({
 
           {item ? (
             <Suspense fallback={null}>
-              <TitleConversation key={item.thread?.commentId} item={item} userId={publicMode ? undefined : userId} reviewRevision={reviewRevision} onReviewCount={setReviewCount} />
+              <TitleConversation key={item.thread?.commentId ?? item.thread?.postId} item={item} userId={publicMode ? undefined : userId} reviewRevision={reviewRevision} onReviewCount={setReviewCount} />
             </Suspense>
           ) : null}
 

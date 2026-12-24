@@ -134,16 +134,17 @@ export function getWatchedEpisodes(userId: string | null, showId: number): Set<s
   return cache.get(shk(userId, showId)) ?? new Set();
 }
 
-export async function readEpisodeProgress(userId: string, showIds: number[], signal: AbortSignal) {
+export async function readEpisodeProgress(userId: string, showIds: number[] | null, signal: AbortSignal) {
   const result = new Map<number, MarkedEpisode[]>();
-  if (!supabase || !showIds.length || signal.aborted) return result;
+  if (!supabase || showIds?.length === 0 || signal.aborted) return result;
   const pageSize = 500;
-  for (let chunk = 0; chunk < showIds.length && !signal.aborted; chunk += 50) {
+  for (let chunk = 0; chunk < (showIds?.length ?? 1) && !signal.aborted; chunk += 50) {
     for (let start = 0; !signal.aborted; start += pageSize) {
-      const { data, error } = await supabase.from("episode_watched")
+      const query = supabase.from("episode_watched")
         .select("tmdb_show_id, season_number, episode_number")
-        .eq("user_id", userId)
-        .in("tmdb_show_id", showIds.slice(chunk, chunk + 50))
+        .eq("user_id", userId);
+      if (showIds) query.in("tmdb_show_id", showIds.slice(chunk, chunk + 50));
+      const { data, error } = await query
         .order("tmdb_show_id").order("season_number").order("episode_number")
         .range(start, start + pageSize - 1)
         .abortSignal(signal);
@@ -155,6 +156,16 @@ export async function readEpisodeProgress(userId: string, showIds: number[], sig
         result.set(id, episodes);
       }
       if (!data || data.length < pageSize) break;
+    }
+  }
+  // Only a complete read can seed the shared detail cache. Never overwrite
+  // an optimistic change or a hydration already in progress.
+  if (showIds === null && !signal.aborted && !Object.keys(readLegacyMap()).length) {
+    for (const [id, episodes] of result) {
+      const key = shk(userId, id);
+      if (hydrated.has(key) || inflightHydrations.has(key)) continue;
+      cache.set(key, new Set(episodes.map(ep => episodeKey(id, ep.seasonNumber, ep.episodeNumber))));
+      hydrated.add(key);
     }
   }
   return result;
@@ -246,7 +257,7 @@ export async function setEpisodeWatched(
         set.delete(episodeKey(showId, seasonNumber, episodeNumber))
       );
     } else notifyConfirmed(userId);
-    return;
+    return !error;
   }
 
   const { error } = await supabase
@@ -262,6 +273,7 @@ export async function setEpisodeWatched(
       set.add(episodeKey(showId, seasonNumber, episodeNumber))
     );
   } else notifyConfirmed(userId);
+  return !error;
 }
 
 export async function setSeasonWatched(

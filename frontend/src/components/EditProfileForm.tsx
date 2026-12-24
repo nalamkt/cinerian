@@ -359,6 +359,7 @@ export function EditProfileForm({ profile, onCancel, onSaved, focusNotifications
           {([
             ["showWatchlist", "Mostrar Watchlist"],
             ["showWatched", "Mostrar Vistas"],
+            ["showComments", "Mostrar mis comentarios en el perfil"],
             ["showFollowers", "Mostrar seguidores"],
             ["showFollowing", "Mostrar seguidos"]
           ] as const).map(([key, label]) => (
@@ -369,6 +370,7 @@ export function EditProfileForm({ profile, onCancel, onSaved, focusNotifications
             </label>
           ))}
         </div>
+        <p className="meta-line">Ocultar tus comentarios en el perfil no cambia quién puede verlos en cada ficha.</p>
       </div>
 
       <div className="profile-editor__section" ref={notificationsRef} tabIndex={-1}>

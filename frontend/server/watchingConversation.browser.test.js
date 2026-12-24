@@ -14,6 +14,28 @@ const show = (element) => element.waitFor({ state: "visible" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
 
 for (const engine of ["chromium", "webkit"]) {
+  test(`Progreso y comentarios del perfil (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 390, 844, "watching", "ok", { progress: true, titleConversation: true, notice: true });
+    const progress = page.locator(".continue-watching");
+    await show(progress.getByText(/Te quedaste en T2E06/));
+    page.qa.fail["POST episode_watched"] = 500;
+    await progress.getByRole("button", { name: /Marcar T2E07/ }).click();
+    await show(progress.getByRole("alert"));
+    delete page.qa.fail["POST episode_watched"];
+    await progress.getByRole("button", { name: /Marcar T2E07/ }).click();
+    await progress.getByRole("button", { name: /Marcar T2E08/ }).click();
+    await progress.waitFor({ state: "detached" });
+    await page.goto("http://localhost:4189/?view=user");
+    await page.locator('[data-profile-tab="comments"]').first().click();
+    const activity = page.locator(".profile-comments");
+    await show(activity.getByText("Contiene spoilers"));
+    assert.doesNotMatch(await activity.innerText(), /Secreto del final/);
+    await activity.getByText("Mi charla").click();
+    await show(page.locator(".media-modal__review-card:focus"));
+  });
+
   test(`Historial conserva perfiles, talentos y búsquedas anteriores (${engine})`, { skip: !playwright }, async (t) => {
     const browser = await playwright[engine].launch({ headless: true });
     t.after(() => browser.close());

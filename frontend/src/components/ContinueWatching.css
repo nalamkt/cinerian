@@ -1,0 +1,19 @@
+.continue-watching h3 { margin: 0 0 12px; }
+.continue-watching > div {
+  display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+}
+.continue-watching .media-modal__next-episode {
+  grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin: 0;
+}
+.continue-watching__open {
+  display: grid; grid-template-columns: auto 1fr; gap: 10px;
+  align-items: center; text-align: left; overflow-wrap: anywhere;
+  background: none; padding: 0; border: none; color: inherit; font: inherit; cursor: pointer;
+}
+.continue-watching__open > strong, .continue-watching__open > span:nth-child(2) { grid-column: 1 / -1; }
+.continue-watching__open img { width: clamp(66px, 20vw, 108px); height: auto; aspect-ratio: 16/10; }
+.continue-watching .media-modal__next-episode-action {
+  width: 44px; height: 44px; padding: 0; font-size: 22px;
+  appearance: none; background: transparent;
+}
+.continue-watching .media-modal__next-episode-action:hover { background: var(--accent); }

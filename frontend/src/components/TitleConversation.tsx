@@ -13,7 +13,7 @@ import type { FeedComment, FeedEntry, MediaType } from "../types";
 import { getRatedReactionLabel, RatedReactionIcon } from "./RatedReactionIcon";
 import "./TitleConversation.css";
 
-type Title = { id: number; mediaType: MediaType; thread?: { postId: string; commentId: string } };
+type Title = { id: number; mediaType: MediaType; thread?: { postId: string; commentId?: string } };
 type Message = { body: string; containsSpoilers: boolean };
 
 function useTitleConversation({ id, mediaType, thread }: Title, userId: string | undefined, reviewRevision: number) {
@@ -126,6 +126,7 @@ function ConversationThread({ post, userId, enabled, onRemoved, target }: {
 }) {
   const [expanded, setExpanded] = useState(Boolean(target));
   const targetRef = useRef<HTMLLIElement>(null);
+  const postRef = useRef<HTMLElement>(null);
   const visited = useRef(false);
   const [replying, setReplying] = useState(false);
   const [replies, setReplies] = useState<FeedComment[] | null>(null);
@@ -152,11 +153,12 @@ function ConversationThread({ post, userId, enabled, onRemoved, target }: {
   }, [enabled, expanded, post.id, revision, userId]);
 
   useEffect(() => {
-    if (!target || !replies || visited.current || !targetRef.current) return;
+    const element = target === post.id ? postRef.current : targetRef.current;
+    if (!target || visited.current || !element) return;
     visited.current = true;
-    targetRef.current.focus({ preventScroll: true });
-    targetRef.current.scrollIntoView({ block: "center" });
-  }, [target, replies]);
+    element.focus({ preventScroll: true });
+    element.scrollIntoView({ block: "center" });
+  }, [target, replies, post.id]);
 
   function closeReply() {
     setReplying(false);
@@ -183,7 +185,7 @@ function ConversationThread({ post, userId, enabled, onRemoved, target }: {
   }
 
   return (
-    <article className="media-modal__review-card">
+    <article ref={postRef} tabIndex={target === post.id ? -1 : undefined} className="media-modal__review-card">
       <header className="media-modal__review-header">
         <div className="media-modal__review-avatar" aria-hidden="true">
           {post.avatarUrl ? <img src={post.avatarUrl} alt="" loading="lazy" /> : <span>{post.author.trim().charAt(0).toUpperCase() || "C"}</span>}
@@ -310,7 +312,7 @@ export function TitleConversation({ item, userId, reviewRevision, onReviewCount 
             : !posts.length ? <p>Todavía no hay charlas ni reseñas sobre este título.</p> : null}
       <div className="media-modal__reviews">
         {posts.map((post) => (
-          <ConversationThread target={item.thread?.postId === post.id ? item.thread.commentId : undefined} key={post.id} post={post} userId={userId} enabled={state.enabled}
+          <ConversationThread target={item.thread?.postId === post.id ? item.thread.commentId ?? post.id : undefined} key={post.id} post={post} userId={userId} enabled={state.enabled}
             onRemoved={() => { setRemoved((previous) => [...previous, post.id]); state.reload(); }}
           />
         ))}

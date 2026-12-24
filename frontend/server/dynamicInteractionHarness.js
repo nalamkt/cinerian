@@ -562,6 +562,14 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
               created_at: now,
             },
           ];
+        if (opt.progress && key === "episode_watched" && (!q.has("tmdb_show_id") || q.get("tmdb_show_id") === "eq.41"))
+          rows = [...Array.from({length: 14}, (_, i) => ({
+            tmdb_show_id: 41, season_number: i < 8 ? 1 : 2, episode_number: i % 8 + 1
+          })), ...f.writes.filter(w => w.input.tmdb_show_id === 41).map(w => w.input)];
+        if (opt.notice && key === "profile_title_comments")
+          rows = [{ id: uid(7), post_id: uid(7), title_id: 41, media_type: "tv", kind: "discussion",
+            created_at: now, body: "Mi charla" }, { id: uid(6), post_id: uid(7), title_id: 41, media_type: "tv",
+            kind: "reply", created_at: now, body: "Secreto del final", contains_spoilers: true }];
         if (opt.resumeSeries && key === "episode_watched" && q.get("tmdb_show_id")?.includes("18"))
           rows = [{ tmdb_show_id: 18, season_number: 2, episode_number: 1 }];
         if (opt.completedSeasons && key === "episode_watched" && q.get("tmdb_show_id") === "eq.41")
@@ -729,6 +737,7 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
             episodes: Array.from({ length: 8 }, (_, i) => ({
               episode_number: i + 1,
               name: "Capítulo " + (i + 1),
+              ...(opt.progress && i === 6 ? { still_path: "/still41.jpg", runtime: 37 } : {}),
               air_date: "2026-12-01",
             })),
           });

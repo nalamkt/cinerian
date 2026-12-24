@@ -1,0 +1,12 @@
+.profile-comments, .profile-comments > button > span { display: grid; gap: 10px; min-width: 0; }
+.profile-comments > button {
+  display: flex; align-items: flex-start; gap: 14px; padding: 16px;
+  min-width: 0; text-align: left; border-radius: 18px; color: var(--text);
+  background: #ffffff08; border: 1px solid #ffffff1a; font: inherit;
+  overflow-wrap: anywhere; cursor: pointer;
+}
+.profile-comments > button:hover { border-color: #ffc46688; }
+.profile-comments img { width: min(20%, 76px); aspect-ratio: 2/3; border-radius: 10px; }
+.profile-comments small { color: var(--muted); }
+.profile-comments small:last-child { color: #ffc466; }
+.profile-comments > button > span > span { white-space: pre-wrap; }

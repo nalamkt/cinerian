@@ -23,6 +23,7 @@ export type ProfileVisibilitySettings = {
   showCollections: boolean;
   showWatchlist: boolean;
   showWatched: boolean;
+  showComments: boolean;
 };
 
 export type Gender = "hombre" | "mujer" | "otro" | "no_dice";
@@ -109,7 +110,8 @@ function defaultVisibilitySettings(): ProfileVisibilitySettings {
     showFollowing: false,
     showCollections: false,
     showWatchlist: true,
-    showWatched: true
+    showWatched: true,
+    showComments: true
   };
 }
 
