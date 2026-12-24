@@ -129,6 +129,13 @@ export function DiscoverFiltersModal({
 
         <div className="filters-modal__body">
         <div className="filters-group">
+          <button type="button" className="filters-seg" role="switch" aria-checked={Boolean(draft.christmas)}
+            onClick={() => setDraft(current => ({ ...current, christmas: !current.christmas }))}>
+            Modo Navidad
+          </button>
+          <p className="filters-group__help">Solo películas y series navideñas. Si lo apagás, volvés a tus recomendaciones habituales.</p>
+        </div>
+        <div className="filters-group">
           <p className="filters-group__label">Qué querés ver</p>
           <p className="filters-group__help">Elegí uno.</p>
           <div className="filters-segmented" role="group" aria-label="Tipo de contenido">

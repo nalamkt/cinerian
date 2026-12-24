@@ -3553,6 +3553,36 @@ dialog.modal-backdrop::backdrop {
   overscroll-behavior: contain;
 }
 
+.christmas-backdrop {
+  position: fixed; inset: 0; display: flex; align-items: flex-end; justify-content: center;
+  padding: 14px 14px max(14px, env(safe-area-inset-bottom));
+  background: linear-gradient(transparent, #040608a8);
+}
+.christmas-notice {
+  width: min(100%, 440px); max-height: 100%; overflow: auto;
+  padding: 22px; border-radius: 24px; border: 1px solid #ffc45a55;
+  background: radial-gradient(ellipse at top right, #183d32, transparent 76%), #13151b;
+  color: var(--text); box-shadow: 0 16px 48px #0008;
+}
+.christmas-notice h2 { font-size: 1.45rem; margin: 8px 0; }
+.christmas-notice h2 + p { margin: 0; color: var(--muted-strong); line-height: 1.45; }
+.christmas-notice > div { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.christmas-notice button { flex: 1 0 auto; min-height: 44px; }
+@media (prefers-reduced-motion: no-preference) {
+  .christmas-notice { animation: christmas-rise 240ms ease-out both; }
+  @keyframes christmas-rise { from { transform: translateY(100%); opacity: 0; } }
+}
+.filters-seg[role="switch"] {
+  display: flex; align-items: center; gap: 12px; width: 100%; justify-content: space-between;
+  min-height: 48px; margin-bottom: 6px;
+}
+.filters-seg[role="switch"]::after {
+  content: ""; width: 40px; height: 24px; border-radius: 20px;
+  background: radial-gradient(circle at 12px 50%, #fafafa 8px, transparent 9px) #55565b;
+}
+.filters-seg[role="switch"][aria-checked="true"]::after {
+  background: radial-gradient(circle at 28px 50%, #171717 8px, transparent 9px) var(--accent);
+}
 .filters-modal__backdrop {
   position: fixed;
   inset: 0;
@@ -14906,24 +14936,6 @@ body.discover-mobile-lock.trailer-immersive { overflow: hidden !important; }
 .search-panel__filter-row input[type="checkbox"] { accent-color: var(--accent); }
 .search-panel__filter-row select,
 .search-panel__advanced input[type="number"] { min-height: 40px; max-width: 150px; border: 1px solid var(--panel-edge); border-radius: 10px; background: var(--panel, #181a1f); color: var(--text); font-size: 16px; }
-.search-panel__christmas {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  background: linear-gradient(115deg, #20463b70, #13332f42);
-  border: 1px solid #ffc45a45;
-  border-radius: 14px;
-  color: var(--text);
-  font-size: 0.9rem;
-  line-height: 1.45;
-}
-.search-panel__christmas svg { flex: none; color: var(--accent); }
-.search-panel__christmas strong { color: var(--accent); }
-.search-panel__christmas button {
-  color: var(--accent); background: transparent; border: 0; padding: 0;
-  font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer;
-}
 .search-panel__advanced { min-width: 0; }
 .search-panel__advanced[open] { flex-basis: 100%; }
 .search-panel__advanced[open] summary { color: var(--accent); border-color: var(--accent); }

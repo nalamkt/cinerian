@@ -151,6 +151,6 @@ export async function saveDiscoverFilters(userId: string, filters: DiscoverFilte
 }
 
 export function countActiveFilters(filters: DiscoverFilters) {
-  return filters.providerIds.length + (filters.contentType === "all" ? 0 : 1) +
+  return Number(Boolean(filters.christmas)) + filters.providerIds.length + (filters.contentType === "all" ? 0 : 1) +
     (filters.genreIds?.length ?? 0) + (filters.originalLanguages?.length ?? 0);
 }

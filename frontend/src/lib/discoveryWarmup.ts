@@ -1,3 +1,4 @@
+import { christmasDefault } from "../hooks/useChristmas";
 import { readConfirmedCachedDiscoverFilters } from "./discoverFilters";
 import { readPreparedDiscoveryQueue, type PreparedQueue } from "./discoveryQueue";
 import { fetchReactionsForQueuedTitles, type StoredReaction } from "./reactions";
@@ -11,7 +12,7 @@ function keyFor(userId: string, scope: string) { return `${userId}:${scope}`; }
 export function warmDiscoveryQueue(userId: string) {
   const filters = readConfirmedCachedDiscoverFilters(userId);
   if (!filters) return;
-  const scope = trailerProgressStorageKey(userId, filters.contentType, filters.providerIds, filters.genreIds, filters.originalLanguages);
+  const scope = trailerProgressStorageKey(userId, filters.contentType, filters.providerIds, filters.genreIds, filters.originalLanguages, christmasDefault(userId));
   const key = keyFor(userId, scope);
   if (pending.has(key)) return;
   const request = readPreparedDiscoveryQueue(userId, scope).then(async (queue) => ({

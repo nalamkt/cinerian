@@ -13,27 +13,38 @@ test("Navidad termina al comenzar el 3 de enero en Argentina", async () => {
   } finally { await vite.close(); }
 });
 
-test("Navidad conserva los títulos verificados ante un fallo parcial y separa película y serie con igual ID", async () => {
+test("Catálogo separado: keyword, plataformas, reacciones y datos parciales", async () => {
   const vite = await createServer({ envFile: false, define: { "import.meta.env.VITE_TMDB_API_KEY": JSON.stringify("fixture") }, server: { middlewareMode: true, hmr: false }, appType: "custom" });
   const previous = globalThis.fetch;
   try {
-    const { searchTitlesPage } = await vite.ssrLoadModule("/src/lib/tmdb.ts");
+    const { christmasCatalog } = await vite.ssrLoadModule("/src/lib/christmasCatalog.ts");
+    const { trailerProgressStorageKey } = await vite.ssrLoadModule("/src/lib/trailerProgress.ts");
+    const normal = trailerProgressStorageKey("u", "all", [8]);
+    assert.equal(normal, "cinerian:trailer-progress:v1:u:all:8");
+    assert.notEqual(normal, trailerProgressStorageKey("u", "all", [8], [], [], true));
+    const requests = [];
     globalThis.fetch = async input => {
       const url = new URL(input);
-      if (url.pathname.endsWith("/discover/tv") || url.pathname.endsWith("/movie/9/keywords")) return new Response(null, { status: 503 });
-      if (url.pathname.endsWith("/tv/8/keywords")) return Response.json({ results: [] });
-      if (url.pathname.endsWith("/search/multi")) return Response.json({ total_pages: 1, results: [
-        { id: 8, title: "A", media_type: "movie" }, { id: 8, name: "B", media_type: "tv" }, { id: 9, title: "C", media_type: "movie" }
-      ] });
-      assert.equal(url.searchParams.get("with_keywords"), "207317");
-      return Response.json({ total_pages: 2, results: [{ id: 8, title: "A" }] });
+      requests.push(url);
+      if (url.pathname.includes("/discover/")) {
+        return Response.json({ total_pages: 1, results: [{ id: 8 }, { id: 9 }, { id: 10 }] });
+      }
+      const id = Number(url.pathname.split("/").pop());
+      if (url.pathname.endsWith("/tv/10")) return Response.json({}, { status: 404 });
+      return Response.json({ id, name: "Serie", title: "Película", original_language: "es", genres: [{ id: 18 }],
+        "watch/providers": { results: { AR: { flatrate: [{ provider_id: id === 9 ? 119 : 8 }] } } } });
     };
-    const first = await searchTitlesPage("", 1, undefined, true);
-    assert.equal(first.incomplete, true);
-    assert.equal(first.items.length, 1);
-    const typed = await searchTitlesPage("texto", 1, undefined, true);
-    assert.equal(typed.incomplete, true);
-    assert.deepEqual(typed.items.map(item => item.title), ["A"]);
+    const load = christmasCatalog("qa", { contentType: "all", providerIds: [8], originalLanguages: ["es"], genreIds: [18], christmas: true });
+    const result = await load(1, [{ mediaType: "movie", tmdbId: 8 }], ["movie-10"]);
+    assert.equal(result.done, true);
+    assert.deepEqual(result.entries.map(({ item }) => item.mediaType + item.id), ["tv8"]);
+    const pages = requests.filter(url => url.pathname.includes("/discover/"));
+    assert.equal(pages.length, 2);
+    for (const url of pages) {
+      assert.equal(url.searchParams.get("with_keywords"), "207317");
+      assert.equal(url.searchParams.get("with_watch_providers"), "8");
+      assert.equal(url.searchParams.has("vote_count.gte"), false);
+    }
   } finally {
     globalThis.fetch = previous;
     await vite.close();
@@ -47,32 +58,41 @@ try {
   if (process.env.CINERIAN_QA_PLAYWRIGHT) throw error;
 }
 for (const engine of ["chromium", "webkit"]) {
-  test(`Modo Navidad, búsqueda, aviso y persistencia (${engine})`, { skip: !playwright }, async t => {
+  test(`Navidad solo en Descubrí, preferencias y vuelta al mazo habitual (${engine})`, { skip: !playwright }, async t => {
     const browser = await playwright[engine].launch({ headless: true });
     t.after(() => browser.close());
-    const page = await visit(browser, 375, 812, "watching", "ok", { christmas: true });
-    const open = () => page.getByRole("button", { name: /Abrir búsqueda global/ }).filter({ visible: true }).first().click();
-    await open();
-    const cards = page.locator(".search-panel__title-grid article");
-    const banner = page.locator(".search-panel__christmas");
-    await banner.getByText(/activado por defecto/).waitFor();
-    await cards.nth(1).waitFor();
-    assert.equal(await cards.count(), 2);
+    const page = await visit(browser, 375, 812, "recommendations", "ok", { christmas: true });
+    const notice = page.getByRole("dialog", { name: "Modo Navidad" });
+    const toggle = page.getByRole("switch", { name: "Modo Navidad" });
+    const apply = page.getByRole("button", { name: "Listo", exact: true });
+    const title = page.locator(".discover-trailer__title-mobile").first();
+    const filters = page.locator(".discover-filterbar__button").first();
+    await notice.getByRole("button", { name: "Abrir filtros" }).click();
+    assert.equal(await toggle.getAttribute("aria-checked"), "true");
+    await apply.click();
+    await title.filter({ hasText: /Navidad/ }).waitFor();
+    await page.getByRole("button", { name: /Abrir búsqueda global/ }).filter({ visible: true }).first().click();
     await page.locator("#cinerian-global-search").fill("Prueba");
-    await page.waitForResponse(response => response.url().includes("/keywords"));
-    await cards.nth(1).waitFor();
-    assert.equal(await cards.count(), 2);
-    await banner.getByRole("button", { name: "Filtros" }).click();
-    const checkbox = page.getByRole("checkbox", { name: "Modo Navidad" });
-    assert.equal(await checkbox.isChecked(), true);
-    await checkbox.uncheck();
-    await banner.waitFor({ state: "detached" });
-    await cards.nth(2).waitFor();
-    await page.goto("http://localhost:4189/?view=watching");
-    await open();
-    await page.locator(".search-panel__advanced summary").click();
-    assert.equal(await checkbox.isChecked(), false);
-    await checkbox.check();
-    await banner.waitFor();
+    await page.locator(".search-panel__title-grid article").nth(3).waitFor();
+    assert.equal(await page.locator(".search-panel").getByText(/Modo Navidad/).count(), 0);
+    await page.locator(".search-panel__close").click();
+    await filters.click();
+    await toggle.click();
+    await apply.click();
+    await title.filter({ hasNotText: /Navidad/ }).waitFor();
+    const original = await title.innerText();
+    await page.reload();
+    await title.filter({ hasNotText: /Navidad/ }).waitFor();
+    assert.equal(await notice.count(), 0);
+    await filters.click();
+    assert.equal(await toggle.getAttribute("aria-checked"), "false");
+    await toggle.click();
+    await apply.click();
+    await title.filter({ hasText: /Navidad/ }).waitFor();
+    await filters.click();
+    await toggle.click();
+    await apply.click();
+    await title.filter({ hasNotText: /Navidad/ }).waitFor();
+    assert.equal(await title.innerText(), original);
   });
 }

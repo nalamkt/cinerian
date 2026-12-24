@@ -20,6 +20,9 @@ import {
   type StoredReaction
 } from "../lib/reactions";
 import { DiscoverFiltersModal } from "./DiscoverFiltersModal";
+import { ModalBackdrop } from "./ModalBackdrop";
+import { useChristmasDiscovery } from "../hooks/useChristmas";
+import { christmasCatalog, CHRISTMAS_BATCH_LIMIT } from "../lib/christmasCatalog";
 import {
   countActiveFilters,
   fetchDiscoverFilters,
@@ -50,6 +53,7 @@ import type { DiscoveryItem, MediaDetails, MediaType } from "../types";
 import type { CurrentWatchingEntry } from "../lib/auth";
 
 type RecommendationPanelProps = {
+  allowSeasonNotice: boolean;
   userId: string;
   currentWatching: CurrentWatchingEntry[];
   active: boolean;
@@ -255,12 +259,16 @@ function DiscoverCircleRank({ rank, inside, className = "" }: { rank: number | n
   </p>;
 }
 
-export function RecommendationPanel({ userId, currentWatching, active, onOpenUserProfile, onInitialTitleReady, onFiltersReady }: RecommendationPanelProps) {
+export function RecommendationPanel({ userId, currentWatching, active, onOpenUserProfile, onInitialTitleReady, onFiltersReady, allowSeasonNotice }: RecommendationPanelProps) {
   const { openMediaDetails, isMediaDetailsOpen } = useMediaDetails();
   // Arranca vacio a proposito: demoDiscovery es el respaldo para cuando faltan
   // las claves de TMDB, no un estado inicial. Usarlo como tal hacia que se
   // pintara Interstellar por un instante antes de llegar las recomendaciones.
-  const [filters, setFilters] = useState<DiscoverFilters>(() => readConfirmedCachedDiscoverFilters(userId) ?? NO_FILTERS);
+  const [baseFilters, setFilters] = useState<DiscoverFilters>(() => readConfirmedCachedDiscoverFilters(userId) ?? NO_FILTERS);
+  const christmas = useChristmasDiscovery(userId);
+  const filters = useMemo(() => christmas.enabled ? { ...baseFilters, christmas: true } : baseFilters, [baseFilters, christmas.enabled]);
+  const seasonalPage = useMemo(() => filters.christmas ? christmasCatalog(userId, filters) : null, [filters, userId]);
+  const maxPages = seasonalPage ? CHRISTMAS_BATCH_LIMIT : MAX_DECK_PAGES;
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   const [isSavingFilters, setIsSavingFilters] = useState(false);
   const [areFiltersReady, setAreFiltersReady] = useState(false);
@@ -355,7 +363,7 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
   const trailerReturnTimerRef = useRef<number | null>(null);
   const loadingPageRef = useRef<number | null>(null);
   const deckGenerationRef = useRef(0);
-  const progressScope = trailerProgressStorageKey(userId, filters.contentType, filters.providerIds, filters.genreIds, filters.originalLanguages);
+  const progressScope = trailerProgressStorageKey(userId, filters.contentType, filters.providerIds, filters.genreIds, filters.originalLanguages, filters.christmas);
   const deckScope = `${progressScope}:${deckReloadKey}`;
   const hasShownInitialTitle = initialTitleScope === deckScope;
   const hasCompatibleEntries = entriesScope?.startsWith(`${progressScope}:`) === true && entries.length > 0;
@@ -491,7 +499,7 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
     ? trailerHistory[trailerHistoryIndex] ?? null
     : trailerProgress?.currentKey && !reactedKeys.has(trailerProgress.currentKey)
       ? eligibleTrailerItems.find((item) => itemKey(item) === trailerProgress.currentKey) ??
-        (page >= MAX_DECK_PAGES && trailerScan.complete ? unexploredTrailerItems[0] ?? null : null)
+        (page >= maxPages && trailerScan.complete ? unexploredTrailerItems[0] ?? null : null)
       : cachedCurrent?.scope === deckScope && !reactedKeys.has(cachedCurrent.key)
         ? eligibleTrailerItems.find((item) => itemKey(item) === cachedCurrent.key) ?? unexploredTrailerItems[0] ?? null
         : unexploredTrailerItems[0] ?? null;
@@ -532,7 +540,7 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
   const isTrailerJourneyComplete = canFinishTrailerJourney({
     scanComplete: trailerScan.complete,
     page,
-    maxPages: MAX_DECK_PAGES,
+    maxPages,
     pageFailed: trailerPageError,
     scanFailed: trailerScan.failed
   });
@@ -868,15 +876,8 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
       // Una pagina puede quedar vacia aunque haya recomendaciones mas adelante
       // (por ejemplo, si toda la primera ya fue reaccionada). No mostramos el
       // estado vacio hasta recorrer el mazo disponible.
-      for (let candidatePage = 1; candidatePage <= MAX_DECK_PAGES; candidatePage += 1) {
-        results = await fetchSocialRecommendations(
-          userId,
-          candidatePage,
-          12,
-          filters,
-          storedReactions,
-          [],
-          (verified) => {
+      for (let candidatePage = 1; candidatePage <= maxPages; candidatePage += 1) {
+        const publish = (verified: RankedRecommendation[]) => {
             if (!isMounted || generation !== deckGenerationRef.current || !verified.length) return;
             const progress = trailerProgressRef.current;
             if (progress?.currentKey && !verified.some((entry) => itemKey(entry.item) === progress.currentKey)) return;
@@ -887,10 +888,18 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
             setFreshLoadedScope(deckScope);
             setPage(candidatePage);
             markDiscoveryStartup("first_verified");
-          },
-          currentWatching
-        );
-        resolvedPage = candidatePage;
+        };
+        if (seasonalPage) {
+          const current = () => isMounted && generation === deckGenerationRef.current;
+          const batch = await seasonalPage(candidatePage, storedReactions, [], publish, current);
+          if (!current()) return;
+          results = batch.entries;
+          resolvedPage = batch.done ? maxPages : candidatePage;
+          if (batch.done) break;
+        } else {
+          results = await fetchSocialRecommendations(userId, candidatePage, 12, filters, storedReactions, [], publish, currentWatching);
+          resolvedPage = candidatePage;
+        }
         if (results.length) {
           break;
         }
@@ -944,10 +953,10 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
         unexploredCount: unexploredTrailerItems.length,
         hasCurrent: Boolean(shownTrailerItem),
         page,
-        maxPages: MAX_DECK_PAGES,
+        maxPages,
         failed: trailerPageError
       });
-    if (!active || !isDocumentVisible || !areReactionsReady || entriesScope !== deckScope || isLoadingDeck || trailerPageError || !needsMore || page >= MAX_DECK_PAGES || loadingPageRef.current !== null) {
+    if (!active || !isDocumentVisible || !areReactionsReady || entriesScope !== deckScope || isLoadingDeck || trailerPageError || !needsMore || page >= maxPages || loadingPageRef.current !== null) {
       return;
     }
 
@@ -956,12 +965,15 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
     const generation = deckGenerationRef.current;
     loadingPageRef.current = nextPage;
     // Los ya cargados van al servidor: la tanda nueva son los siguientes que faltan, sin repetidos.
-    void fetchSocialRecommendations(userId, nextPage, 12, filters, storedReactions, entries.map((entry) => itemKey(entry.item)), undefined, currentWatching)
-      .then((results) => {
+    const request = seasonalPage
+      ? seasonalPage(nextPage, storedReactions, entries.map(entry => itemKey(entry.item)), undefined, () => generation === deckGenerationRef.current)
+      : fetchSocialRecommendations(userId, nextPage, 12, filters, storedReactions, entries.map((entry) => itemKey(entry.item)), undefined, currentWatching)
+          .then(entries => ({ entries, done: false }));
+    void request.then(({ entries: results, done }) => {
         if (generation !== deckGenerationRef.current) return;
         // La pagina avanza siempre, incluso si esta vino vacia: si no, el mazo
         // queda trabado pidiendo eternamente la misma tanda ya reaccionada.
-        setPage(nextPage);
+        setPage(done ? maxPages : nextPage);
 
         if (!results.length) {
           return;
@@ -1504,12 +1516,16 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
     setSyncMessage(null);
     try {
       setIsSavingFilters(true);
-      await saveDiscoverFilters(userId, next);
+      const { christmas: enabled, ...regular } = next;
+      const onlySeasonChanged = Boolean(enabled) !== christmas.enabled &&
+        JSON.stringify(regular) === JSON.stringify(baseFilters);
+      if (!onlySeasonChanged) await saveDiscoverFilters(userId, next);
       if (JSON.stringify(filters) !== JSON.stringify(next)) {
         void trackProductEvent({ eventName: "discover_filters_applied", userId, featureKey: "recommendations" });
       }
       setIsInitialCardReady(false);
-      setFilters(next);
+      if (Boolean(enabled) !== christmas.enabled) christmas.toggle(Boolean(enabled));
+      if (!onlySeasonChanged) setFilters(regular);
       return true;
     } catch {
       const message = "No pude guardar los filtros. Probá de nuevo.";
@@ -1877,13 +1893,15 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
     shownTrailerSeasonCount ? `${shownTrailerSeasonCount} temporada${shownTrailerSeasonCount === 1 ? "" : "s"}` : null
   ].filter(Boolean).join(" · ");
   const shownTrailerSynopsis = shownTrailerDetails?.overview || shownTrailerItem?.overview || "Todavía no hay sinopsis para este título.";
+  const showChristmasNotice = active && allowSeasonNotice && christmas.showNotice && areFiltersReady &&
+    !horizontalSession && !isMediaDetailsOpen && !isFiltersOpen && !isSynopsisOpen && !reviewItem;
   const canPlayTrailer = shouldPlayDiscoverTrailer({
     active,
     documentVisible: isDocumentVisible,
     mode: discoverMode,
     detailsOpen: isMediaDetailsOpen,
     reviewOpen: Boolean(reviewItem),
-    filtersOpen: isFiltersOpen,
+    filtersOpen: isFiltersOpen || showChristmasNotice,
     syncing: isSyncing || Boolean(trailerTransition)
   });
 
@@ -2195,7 +2213,7 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
       ) : discoverMode === "trailers" ? (
         <div className="discover-empty-state" role="status">
           <p className="section-eyebrow">Descubrí</p>
-          {isTrailerEnd || trailerEmptyPhase({ scanComplete: trailerScan.complete, page, maxPages: MAX_DECK_PAGES, failed: trailerPageError }) !== "loading" ? <>
+          {isTrailerEnd || trailerEmptyPhase({ scanComplete: trailerScan.complete, page, maxPages, failed: trailerPageError }) !== "loading" ? <>
             <h2>{trailerPageError ? "No pudimos completar las recomendaciones" : !eligibleTrailerItems.length && !trailerProgress?.visitedKeys.length ? "No encontramos títulos con estos filtros" : "Terminaste este recorrido"}</h2>
             <p>{trailerPageError ? "Algunas consultas fallaron. Podés reintentar sin cambiar tus filtros." : !eligibleTrailerItems.length && !trailerProgress?.visitedKeys.length ? "Probá ampliar tus plataformas o cambiar el tipo de contenido." : "No quedan títulos sin explorar en las recomendaciones revisadas para estos filtros."}</p>
             {trailerPageError ? <button type="button" className="primary-button" onClick={() => { setTrailerPageError(false); setPageRetryKey((value) => value + 1); }}>Reintentar</button> : null}
@@ -2357,6 +2375,19 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
         </>
       )}
 
+      {showChristmasNotice && (
+        <ModalBackdrop className="christmas-backdrop" label="Modo Navidad" onClose={christmas.dismiss}>
+          <div className="christmas-notice">
+            <p className="section-eyebrow">Descubrí</p>
+            <h2>Modo Navidad activado</h2>
+            <p>Hasta el 2 de enero viene activado por defecto. Vas a ver solo películas y series navideñas. Podés desactivarlo en Filtros.</p>
+            <div>
+              <button type="button" className="primary-button" onClick={christmas.dismiss}>¡Entendido!</button>
+              <button type="button" className="profile-share-button" onClick={() => { christmas.dismiss(); setIsFiltersOpen(true); }}>Abrir filtros</button>
+            </div>
+          </div>
+        </ModalBackdrop>
+      )}
       <DiscoverFiltersModal
         isOpen={isFiltersOpen}
         filters={filters}

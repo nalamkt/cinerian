@@ -642,10 +642,6 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
       if (u.hostname === "api.themoviedb.org") {
         if (opt.christmas && q.get("with_keywords") === "207317")
           return json({ total_pages: 1, results: [data(88, s.endsWith("/tv") ? "tv" : "movie")] });
-        if (opt.christmas && s.endsWith("/keywords")) {
-          const tags = /\/(1|3)\/keywords$/.test(s) ? [{ id: 207317 }] : [];
-          return json(s.includes("/tv/") ? { results: tags } : { keywords: tags });
-        }
         if (opt.partialProgress && s.includes("/tv/42/season/")) f.unwantedSeason = true;
         if (opt.partialProgress && s.includes("/tv/43/season/")) return json({}, 404);
         if (opt.partialProgress && s.endsWith("/tv/41/season/2") && !f.retried) {
@@ -774,6 +770,7 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
           });
         const m = s.match(/\/(movie|tv)\/(\d+)/);
         let obj = m ? data(+m[2], m[1]) : { results: [] };
+        if (opt.christmas && m?.[2] === "88") obj.title = obj.name = "Navidad en casa";
         if (opt.resumeSeries && m?.[1] === "tv" && [15, 18, 21].includes(+m[2]))
           obj.seasons[1].air_date = "2025-07-01";
         if (m && opt.long) obj.title = titles[1];

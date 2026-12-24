@@ -29,20 +29,42 @@ export function useChristmasSeason() {
   return active;
 }
 
-export function useChristmasSearch(userId: string) {
+function disabledKey(userId: string) {
+  return "cinerian:christmas-2026:disabled:" + userId;
+}
+
+export function christmasDefault(userId: string) {
+  if (!christmasSeason()) return false;
+  try { return localStorage.getItem(disabledKey(userId)) !== "1"; } catch { return true; }
+}
+
+export function useChristmasDiscovery(userId: string) {
   const seasonal = useChristmasSeason();
-  const key = "cinerian:christmas-2026:disabled:" + userId;
-  const [disabled, setDisabled] = useState(() => {
-    try { return localStorage.getItem(key) === "1"; } catch { return false; }
+  const key = disabledKey(userId);
+  const [enabled, setEnabled] = useState(() => christmasDefault(userId));
+  const noticeKey = "cinerian:christmas-2026:notice:" + userId;
+  const [dismissed, setDismissed] = useState(() => {
+    try { return sessionStorage.getItem(noticeKey) === "1"; } catch { return false; }
   });
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === key) setEnabled(event.newValue !== "1");
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [key]);
+  function dismiss() {
+    setDismissed(true);
+    try { sessionStorage.setItem(noticeKey, "1"); } catch { /* Current visit only. */ }
+  }
   const [manual, setManual] = useState(false);
   function toggle(enabled: boolean) {
     if (!seasonal) return setManual(enabled);
-    setDisabled(!enabled);
+    setEnabled(enabled);
     try {
       if (enabled) localStorage.removeItem(key);
       else localStorage.setItem(key, "1");
     } catch { /* The current search remains usable without storage. */ }
   }
-  return { seasonal, enabled: seasonal ? !disabled : manual, toggle };
+  return { showNotice: seasonal && enabled && !dismissed, enabled: seasonal ? enabled : manual, toggle, dismiss };
 }

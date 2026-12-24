@@ -894,64 +894,11 @@ export async function searchTitles(query: string, signal?: AbortSignal): Promise
     .map(normalizeItem);
 }
 
-const CHRISTMAS_KEYWORD = 207317;
-const christmasMatches = new Map<string, boolean>();
-
-function rememberChristmas(key: string, value: boolean) {
-  christmasMatches.set(key, value);
-  if (christmasMatches.size > 500) christmasMatches.delete(christmasMatches.keys().next().value!);
-}
-
-// TMDB text search cannot filter by keyword. Check only the requested page.
-async function christmasOnly(items: SearchTitle[], signal?: AbortSignal) {
-  const pending = items.values();
-  let incomplete = false;
-  async function verify(item: SearchTitle, key: string) {
-    const url = new URL(baseUrl + "/" + key + "/keywords");
-    url.searchParams.set("api_key", apiKey);
-    const response = await fetch(url, { signal });
-    if (response.status === 404) return;
-    if (!response.ok) throw new Error("No se pudieron consultar las etiquetas de TMDB");
-    const data = await response.json();
-    const keywords = item.mediaType === "movie" ? data.keywords : data.results;
-    if (!Array.isArray(keywords)) throw new Error("Etiquetas no disponibles");
-    rememberChristmas(key, keywords.some(keyword => keyword.id === CHRISTMAS_KEYWORD));
-  }
-  async function worker() {
-    for (const item of pending) {
-      if (signal?.aborted) return;
-      const key = item.mediaType + "/" + item.id;
-      if (christmasMatches.has(key)) continue;
-      try { await verify(item, key); }
-      catch (error) {
-        if (signal?.aborted) throw error;
-        incomplete = true;
-      }
-    }
-  }
-  await Promise.all([worker(), worker(), worker()]);
-  return { items: items.filter(item => christmasMatches.get(item.mediaType + "/" + item.id)), incomplete };
-}
-
-export async function searchTitlesPage(query: string, page: number, signal?: AbortSignal, christmas = false): Promise<{ items: SearchTitle[]; totalPages: number; incomplete?: boolean }> {
-  if (!apiKey || (!query.trim() && !christmas)) return { items: [], totalPages: 0 };
-  if (!query.trim()) {
-    const pages = await Promise.allSettled(["movie", "tv"].map(type => searchPage("", page, signal, type)));
-    const loaded = pages.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
-    if (!loaded.length) throw new Error("Catálogo navideño no disponible");
-    const items = loaded.flatMap(result => result.items);
-    for (const item of items) rememberChristmas(item.mediaType + "/" + item.id, true);
-    return { items, totalPages: Math.max(...loaded.map(result => result.totalPages)), incomplete: loaded.length !== pages.length };
-  }
-  const result = await searchPage(query, page, signal);
-  return christmas ? { ...result, ...await christmasOnly(result.items, signal) } : result;
-}
-
-async function searchPage(query: string, page: number, signal?: AbortSignal, type?: string) {
-  const url = new URL(baseUrl + (type ? "/discover/" + type : "/search/multi"));
+export async function searchTitlesPage(query: string, page: number, signal?: AbortSignal): Promise<{ items: SearchTitle[]; totalPages: number }> {
+  if (!apiKey || !query.trim()) return { items: [], totalPages: 0 };
+  const url = new URL(`${baseUrl}/search/multi`);
   url.searchParams.set("api_key", apiKey);
-  if (type) url.searchParams.set("with_keywords", String(CHRISTMAS_KEYWORD));
-  else url.searchParams.set("query", query.trim());
+  url.searchParams.set("query", query.trim());
   url.searchParams.set("include_adult", "false");
   url.searchParams.set("language", "es-MX");
   url.searchParams.set("page", String(page));
@@ -960,8 +907,7 @@ async function searchPage(query: string, page: number, signal?: AbortSignal, typ
   const payload = await response.json() as { results?: Record<string, unknown>[]; total_pages?: number };
   if (!Array.isArray(payload.results) || !Number.isInteger(payload.total_pages)) throw new Error("TMDB devolvió una búsqueda inválida.");
   const seen = new Set<string>();
-  const items = payload.results.filter((raw) => (type || raw.media_type === "movie" || raw.media_type === "tv") && hasDisplayTitle(raw)).flatMap((raw) => {
-    if (type) raw.media_type = type;
+  const items = payload.results.filter((raw) => (raw.media_type === "movie" || raw.media_type === "tv") && hasDisplayTitle(raw)).flatMap((raw) => {
     const item = normalizeItem(raw);
     const key = `${item.mediaType}-${item.id}`;
     if (seen.has(key)) return [];
@@ -1027,6 +973,7 @@ export type DiscoverFilters = {
   contentType: "all" | "movie" | "series" | "mini";
   genreIds?: number[];
   originalLanguages?: string[];
+  christmas?: boolean;
 };
 
 export const NO_FILTERS: DiscoverFilters = { providerIds: [], contentType: "all", genreIds: [], originalLanguages: [] };
@@ -1050,6 +997,30 @@ export async function getOriginalLanguageCatalog(): Promise<Array<{ id: string; 
 
 /** TMDB marca las miniseries con with_type=2 en discover/tv. */
 const TMDB_TYPE_MINISERIES = "2";
+
+// The seasonal catalog is independent of ranking and has no vote minimum.
+export async function getChristmasPage(mediaType: MediaType, page: number, filters: DiscoverFilters) {
+  const genres = genreIdsForMedia(filters.genreIds ?? [], mediaType);
+  if ((filters.genreIds?.length && !genres.length) ||
+      (mediaType === "movie" ? !["movie", "all"].includes(filters.contentType) : filters.contentType === "movie")) {
+    return { ids: [], pages: 0 };
+  }
+  const url = new URL(baseUrl + "/discover/" + mediaType);
+  url.search = new URLSearchParams({
+    api_key: apiKey, language: "es-MX", include_adult: "false", with_keywords: "207317",
+    watch_region: WATCH_REGION, with_watch_monetization_types: "flatrate",
+    sort_by: "popularity.desc", page: String(page)
+  }).toString();
+  if (filters.providerIds.length) url.searchParams.set("with_watch_providers", filters.providerIds.join("|"));
+  if (genres.length) url.searchParams.set("with_genres", genres.join("|"));
+  if (filters.contentType === "mini") url.searchParams.set("with_type", TMDB_TYPE_MINISERIES);
+  if (filters.originalLanguages?.length === 1) url.searchParams.set("with_original_language", filters.originalLanguages[0]);
+  const response = await fetchTmdbWithRetry(url.toString());
+  if (!response.ok) throw new Error("Catálogo navideño no disponible");
+  const data = await response.json() as { results: Array<{ id: number }>; total_pages: number };
+  if (!Array.isArray(data.results) || !Number.isInteger(data.total_pages)) throw new Error("Catálogo navideño inválido");
+  return { ids: data.results.map(item => item.id).filter(id => Number.isInteger(id) && id > 0), pages: data.total_pages };
+}
 
 export async function getRecommendationTitlesByPage(
   page: number,

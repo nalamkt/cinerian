@@ -7,6 +7,7 @@ import type { CurrentWatchingEntry } from "../lib/auth";
 const SearchPanel = lazy(() => import("./SearchPanel").then((module) => ({ default: module.SearchPanel })));
 
 type DiscoveryHubProps = {
+  allowSeasonNotice: boolean;
   userId: string;
   currentWatching: CurrentWatchingEntry[];
   canSearch: boolean;
@@ -23,7 +24,7 @@ type DiscoveryHubProps = {
   onFiltersReady?: (userId: string, filters: DiscoverFilters) => void;
 };
 
-export function DiscoveryHub({ userId, currentWatching, canSearch, canDiscover, active, query, onQueryChange, isBrowsing, onToggleBrowse, isGlobalSearchOpen, onCloseSearch, onOpenUserProfile, onInitialTitleReady, onFiltersReady }: DiscoveryHubProps) {
+export function DiscoveryHub({ userId, currentWatching, canSearch, canDiscover, active, query, onQueryChange, isBrowsing, onToggleBrowse, isGlobalSearchOpen, onCloseSearch, onOpenUserProfile, onInitialTitleReady, onFiltersReady, allowSeasonNotice }: DiscoveryHubProps) {
   const showingSearch = isGlobalSearchOpen || !canDiscover;
   const [hasOpenedSearch, setHasOpenedSearch] = useState(showingSearch);
 
@@ -52,7 +53,7 @@ export function DiscoveryHub({ userId, currentWatching, canSearch, canDiscover, 
         />
       </Suspense> : null}
       deck={canDiscover ? (
-        <RecommendationPanel key={userId} userId={userId} currentWatching={currentWatching} active={active && !showingSearch} onOpenUserProfile={onOpenUserProfile} onInitialTitleReady={onInitialTitleReady} onFiltersReady={onFiltersReady} />
+        <RecommendationPanel key={userId} userId={userId} currentWatching={currentWatching} active={active && !showingSearch} onOpenUserProfile={onOpenUserProfile} onInitialTitleReady={onInitialTitleReady} onFiltersReady={onFiltersReady} allowSeasonNotice={allowSeasonNotice} />
       ) : null}
       showDeck={!showingSearch}
     />

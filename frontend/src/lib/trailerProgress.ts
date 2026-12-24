@@ -13,9 +13,9 @@ export const EMPTY_TRAILER_PROGRESS: TrailerProgress = {
   visitedKeys: [], currentKey: null, historyKeys: []
 };
 
-export function trailerProgressStorageKey(userId: string, contentType: string, providerIds: number[], genreIds: number[] = [], originalLanguages: string[] = []) {
+export function trailerProgressStorageKey(userId: string, contentType: string, providerIds: number[], genreIds: number[] = [], originalLanguages: string[] = [], christmas = false) {
   const providers = [...providerIds].sort((a, b) => a - b).join(",") || "all";
-  const base = `cinerian:trailer-progress:v${VERSION}:${userId}:${contentType}:${providers}`;
+  const base = `cinerian:trailer-progress:v${VERSION}:${userId}:${christmas ? "christmas:" : ""}${contentType}:${providers}`;
   if (!genreIds.length && !originalLanguages.length) return base;
   const genres = `:genres=${[...new Set(genreIds)].sort((a, b) => a - b).join(",") || "all"}`;
   // Conserva el progreso previo de quienes solo habían elegido géneros.

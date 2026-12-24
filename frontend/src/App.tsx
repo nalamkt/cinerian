@@ -950,6 +950,7 @@ export default function App() {
         ready={isActiveViewRestored}
         recommendations={hasDiscoveryAccess ? (
           <DiscoveryHub
+            allowSeasonNotice={isActiveViewRestored && onboardingCheckedUserId === session?.user.id && !showWelcomeOnboarding && !showFollowSuggestions && !isActivityOpen}
             userId={session!.user.id}
             currentWatching={localProfile?.current_watching ?? []}
             canSearch={canSearch}
