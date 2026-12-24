@@ -1574,16 +1574,17 @@ export function ProfileTabs({
                   <div className="profile-watching__list">
               {group.items.map(({ entry, item, airing }) => (
                 <article key={entry.tmdbId} className={`profile-watching-card${item?.posterUrl ? "" : " profile-watching-card--no-poster"}`}>
-                  {item?.posterUrl ? <div className="detail-poster detail-poster--grid" onClick={() => openMediaDetails(item)}>
-                    <img
-                      src={item.posterUrl}
-                      alt={item.title}
-                      className="profile-grid__poster profile-grid__poster--interactive"
-                    />
-                    <span className="detail-poster__hint" aria-hidden="true">
-                      Ver detalles
-                    </span>
-                  </div> : null}
+                  {item?.posterUrl ? (
+                    <button
+                      type="button"
+                      className="profile-watching__poster"
+                      aria-label={`Ver detalles de ${item.title}`}
+                      onClick={() => openMediaDetails(item)}
+                    >
+                      <img src={item.posterUrl} alt="" className="profile-grid__poster" />
+                      <span className="profile-watching__poster-caption" aria-hidden="true">Ver detalles</span>
+                    </button>
+                  ) : null}
 
                   <div className="profile-watching-card__copy">
                     <div className="profile-watching-card__topline">
@@ -1591,7 +1592,7 @@ export function ProfileTabs({
                         {item || entry.title ? (
                           <button
                             type="button"
-                            className="media-linklike profile-watching__title"
+                            className="profile-watching__title"
                             onClick={() => openMediaDetails(item ?? { id: entry.tmdbId, mediaType: "tv", title: entry.title ?? "" })}
                           >
                             {item?.title ?? entry.title}

@@ -5823,12 +5823,39 @@ dialog.modal-backdrop::backdrop {
   min-width: 0;
 }
 
-.profile-watching-card .detail-poster__hint {
-  max-width: 100%;
-  padding-inline: 4px;
+.profile-watching__poster,
+.profile-watching__title {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.profile-watching__poster {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--poster-radius);
+}
+
+.profile-watching__poster-caption {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: end;
+  padding: 0 4px 9px;
+  background: linear-gradient(to bottom, transparent 0%, transparent 36%, rgba(0, 0, 0, 0.66) 75%, rgba(0, 0, 0, 0.88) 100%);
+  color: #fff;
   text-align: center;
-  white-space: normal;
-  font-size: .7rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.15;
+  pointer-events: none;
 }
 
 .profile-watching-card__topline {
@@ -5877,9 +5904,21 @@ dialog.modal-backdrop::backdrop {
 
 .profile-watching__title {
   justify-self: start;
+  max-width: 100%;
+  border-radius: 0;
   text-align: left;
   font-weight: 700;
   overflow-wrap: anywhere;
+}
+
+.profile-watching__title:hover {
+  text-decoration: underline;
+}
+
+.profile-watching__poster:focus-visible,
+.profile-watching__title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 .profile-people-user {

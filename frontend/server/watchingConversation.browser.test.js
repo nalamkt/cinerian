@@ -14,6 +14,45 @@ const show = (element) => element.waitFor({ state: "visible" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
 
 for (const engine of ["chromium", "webkit"]) {
+  test(`Viendo muestra el titulo sin capsula y un degradado sobre todo el poster (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 320, 740, "watching");
+    const card = page.locator(".profile-watching-card").filter({ hasText: "Horizonte" });
+    const poster = button(card, "Ver detalles de Horizonte");
+    await show(poster);
+
+    for (const width of [320, 390, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      const styles = await card.evaluate((element) => {
+        const title = getComputedStyle(element.querySelector(".profile-watching__title"));
+        const cover = element.querySelector(".profile-watching__poster");
+        const caption = cover.querySelector(".profile-watching__poster-caption");
+        const gradient = getComputedStyle(caption);
+        const rect = cover.getBoundingClientRect();
+        const overlay = caption.getBoundingClientRect();
+        return {
+          titleFill: title.backgroundColor,
+          titleBorder: title.borderTopWidth,
+          gradient: gradient.backgroundImage,
+          captionDisplay: gradient.display,
+          posterFilled: ["top", "right", "bottom", "left"].every((edge) => Math.abs(rect[edge] - overlay[edge]) < 1),
+          hasOverflow: document.documentElement.scrollWidth > innerWidth
+        };
+      });
+      assert.match(styles.titleFill, /^(transparent|rgba\(0, 0, 0, 0\))$/);
+      assert.equal(styles.titleBorder, "0px");
+      assert.match(styles.gradient, /^linear-gradient\(/);
+      assert.match(styles.gradient, /(?:transparent|rgba\(0, 0, 0, 0\)) 0%/);
+      assert.match(styles.gradient, /rgba\(0, 0, 0, 0\.88\) 100%/);
+      assert.equal(styles.captionDisplay, "grid");
+      assert.equal(styles.posterFilled, true);
+      assert.equal(styles.hasOverflow, false);
+    }
+    await poster.press("Enter");
+    await show(page.locator(".media-modal__panel:visible").getByRole("heading", { name: "Horizonte", exact: true }));
+  });
+
   test(`Viendo actualiza sin reiniciar y difiere sus sugerencias (${engine})`, { skip: !playwright }, async (t) => {
     const browser = await playwright[engine].launch({ headless: true });
     t.after(() => browser.close());
