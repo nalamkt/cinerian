@@ -33,7 +33,7 @@ export function ResumeSeries({ userId, reactions, watchingEntries, isBusy, onAdd
   const [failed, setFailed] = useState(false);
   const watchingIds = useMemo(() => new Set(watchingEntries.map(({ tmdbId }) => tmdbId)), [watchingEntries]);
   const candidates = useMemo(() => reactions.filter(({ mediaType, reaction, tmdbId }) =>
-    mediaType === "tv" && isRatedReaction(reaction) && !watchingIds.has(tmdbId)
+    mediaType === "tv" && isRatedReaction(reaction) && reaction !== "disliked" && !watchingIds.has(tmdbId)
   ), [reactions, watchingIds]);
   const eligible = useMemo(() => new Set(candidates.map(({ tmdbId }) => tmdbId)), [candidates]);
 
@@ -97,7 +97,7 @@ export function ResumeSeries({ userId, reactions, watchingEntries, isBusy, onAdd
 
   if (!visible.length && !failed) return null;
   return (
-    <details className="resume-series">
+    <details className="resume-series resume-series--suggestions">
       <summary>Series para retomar {visible.length ? <span>· {visible.length}</span> : null}</summary>
       <ul>
         {visible.map(({ item, season, pending }) => (

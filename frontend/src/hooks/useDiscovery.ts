@@ -5,9 +5,11 @@ import type { SearchTitle } from "../lib/searchRanking";
 
 type SearchState = { query: string; results: SearchTitle[]; page: number; totalPages: number; isLoading: boolean; isLoadingMore: boolean; error: string | null };
 const emptySearch: SearchState = { query: "", results: [], page: 0, totalPages: 0, isLoading: false, isLoadingMore: false, error: null };
+const partialError = "No se pudieron verificar todos los títulos navideños.";
 
-export function useDiscovery(query: string) {
-  const currentQuery = query.trim();
+export function useDiscovery(query: string, christmas = false) {
+  const term = query.trim();
+  const currentQuery = christmas ? JSON.stringify(["christmas", term]) : term ? JSON.stringify(["search", term]) : "";
   const [search, setSearch] = useState<SearchState>(emptySearch);
   const requestGate = useRef(createSearchRequestGate());
   const loadingPageRef = useRef(false);
@@ -34,11 +36,11 @@ export function useDiscovery(query: string) {
     const controller = new AbortController();
     void (async () => {
       try {
-        const page = await searchTitlesPage(currentQuery, 1, controller.signal);
+        const page = await searchTitlesPage(term, 1, controller.signal, christmas);
         if (requestGate.current.isLatest(requestId)) {
-          const next = { query: currentQuery, results: page.items, page: 1, totalPages: page.totalPages, isLoading: false, isLoadingMore: false, error: null };
+          const next = { query: currentQuery, results: page.items, page: 1, totalPages: page.totalPages, isLoading: false, isLoadingMore: false, error: page.incomplete ? partialError : null };
           cacheRef.current.delete(currentQuery);
-          cacheRef.current.set(currentQuery, next);
+          if (!page.incomplete) cacheRef.current.set(currentQuery, next);
           if (cacheRef.current.size > 10) cacheRef.current.delete(cacheRef.current.keys().next().value!);
           setSearch(next);
         }
@@ -53,7 +55,7 @@ export function useDiscovery(query: string) {
       requestGate.current.cancel(requestId);
       controller.abort();
     };
-  }, [currentQuery]);
+  }, [currentQuery, term, christmas]);
 
   async function loadMore() {
     if (loadingPageRef.current || search.query !== currentQuery || search.isLoading || search.isLoadingMore || search.page >= search.totalPages) return;
@@ -64,11 +66,11 @@ export function useDiscovery(query: string) {
     pageControllerRef.current = controller;
     setSearch((current) => ({ ...current, isLoadingMore: true, error: null }));
     try {
-      const page = await searchTitlesPage(currentQuery, nextPage, controller.signal);
+      const page = await searchTitlesPage(term, nextPage, controller.signal, christmas);
       if (requestGate.current.isLatest(requestId)) {
         const seen = new Set(search.results.map((item) => `${item.mediaType}-${item.id}`));
-        const next = { ...search, results: [...search.results, ...page.items.filter((item) => !seen.has(`${item.mediaType}-${item.id}`))], page: nextPage, totalPages: page.totalPages, isLoadingMore: false, error: null };
-        cacheRef.current.set(currentQuery, next);
+        const next = { ...search, results: [...search.results, ...page.items.filter((item) => !seen.has(`${item.mediaType}-${item.id}`))], page: nextPage, totalPages: page.totalPages, isLoadingMore: false, error: page.incomplete || search.error === partialError ? partialError : null };
+        if (!next.error) cacheRef.current.set(currentQuery, next);
         setSearch(next);
       }
     } catch {

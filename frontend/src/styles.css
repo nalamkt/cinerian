@@ -14906,6 +14906,24 @@ body.discover-mobile-lock.trailer-immersive { overflow: hidden !important; }
 .search-panel__filter-row input[type="checkbox"] { accent-color: var(--accent); }
 .search-panel__filter-row select,
 .search-panel__advanced input[type="number"] { min-height: 40px; max-width: 150px; border: 1px solid var(--panel-edge); border-radius: 10px; background: var(--panel, #181a1f); color: var(--text); font-size: 16px; }
+.search-panel__christmas {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: linear-gradient(115deg, #20463b70, #13332f42);
+  border: 1px solid #ffc45a45;
+  border-radius: 14px;
+  color: var(--text);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.search-panel__christmas svg { flex: none; color: var(--accent); }
+.search-panel__christmas strong { color: var(--accent); }
+.search-panel__christmas button {
+  color: var(--accent); background: transparent; border: 0; padding: 0;
+  font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer;
+}
 .search-panel__advanced { min-width: 0; }
 .search-panel__advanced[open] { flex-basis: 100%; }
 .search-panel__advanced[open] summary { color: var(--accent); border-color: var(--accent); }

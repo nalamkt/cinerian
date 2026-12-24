@@ -19,6 +19,10 @@ for (const engine of ["chromium", "webkit"]) {
     t.after(() => browser.close());
     const page = await visit(browser, 390, 844, "watching", "ok", { progress: true, titleConversation: true, notice: true });
     const progress = page.locator(".continue-watching");
+    const toggle = page.locator(".watching-progress summary");
+    await show(toggle);
+    assert.equal(await progress.count(), 0);
+    await toggle.click();
     await show(progress.getByText(/Te quedaste en T2E06/));
     page.qa.fail["POST episode_watched"] = 500;
     await progress.getByRole("button", { name: /Marcar T2E07/ }).click();
@@ -26,6 +30,8 @@ for (const engine of ["chromium", "webkit"]) {
     delete page.qa.fail["POST episode_watched"];
     await progress.getByRole("button", { name: /Marcar T2E07/ }).click();
     await progress.getByRole("button", { name: /Marcar T2E08/ }).click();
+    await show(progress.getByText("No tenés episodios pendientes."));
+    await toggle.click();
     await progress.waitFor({ state: "detached" });
     await page.goto("http://localhost:4189/?view=user");
     await page.locator('[data-profile-tab="comments"]').first().click();
@@ -34,6 +40,29 @@ for (const engine of ["chromium", "webkit"]) {
     assert.doesNotMatch(await activity.innerText(), /Secreto del final/);
     await activity.getByText("Mi charla").click();
     await show(page.locator(".media-modal__review-card:focus"));
+  });
+
+  test(`Viendo: descartes, metadatos parciales y pérdida de conexión tras guardar (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 375, 812, "watching", "ok", { progress: true, partialProgress: true });
+    await page.locator(".watching-progress summary").click();
+    const progress = page.locator(".continue-watching");
+    const next = progress.getByRole("button", { name: /Marcar T2E07/ });
+    await show(next);
+    assert.equal(await page.locator(".profile-watching-card").count(), 2);
+    assert.equal(await progress.locator("article").count(), 1);
+    assert.equal(await progress.getByText("Reintentar").count(), 0);
+    assert.equal(page.qa.unwantedSeason, undefined);
+    page.qa.fail["GET episode_watched"] = 503;
+    await next.click();
+    // PostgREST retries GET 503 automatically before exposing the failure.
+    await progress.getByText("Reintentar").waitFor({ state: "visible", timeout: 13000 });
+    assert.equal(await progress.locator("article").count(), 0);
+    delete page.qa.fail["GET episode_watched"];
+    await progress.getByText("Reintentar").click();
+    await show(progress.getByRole("button", { name: /Marcar T2E08/ }));
+    assert.equal(page.qa.writes.filter(w => w.tag === "POST episode_watched").length, 1);
   });
 
   test(`Historial conserva perfiles, talentos y búsquedas anteriores (${engine})`, { skip: !playwright }, async (t) => {
@@ -231,7 +260,7 @@ for (const engine of ["chromium", "webkit"]) {
     assert.equal(await page.evaluate(() => performance.getEntriesByType("resource")
       .some(({ name }) => /(?:ResumeSeries|TitleConversation)-/.test(name))), false);
     await button(page, "Viendo").click();
-    const suggestions = page.locator(".resume-series");
+    const suggestions = page.locator(".resume-series--suggestions");
     await show(suggestions.locator("summary").filter({ hasText: /· 2/ }));
     assert.equal(await suggestions.evaluate((element) => element.open), false);
     await suggestions.locator("summary").click();

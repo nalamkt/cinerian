@@ -186,6 +186,7 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
         ...(opt.reduce ? { reducedMotion: "reduce" } : {}),
       }));
   const p = await ctx.newPage();
+  if (opt.christmas) await p.clock.setFixedTime(new Date("2026-12-24T16:00:00Z"));
   if (opt.cpu && b.browserType().name() === "chromium") {
     const c = await ctx.newCDPSession(p);
     await c.send("Emulation.setCPUThrottlingRate", { rate: 4 });
@@ -220,6 +221,7 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
     await ctx.addInitScript(
       ({ me, mode, opt }) => {
         if (top !== self || location.hostname !== "localhost") return;
+        if (!opt.christmas) localStorage.setItem("cinerian:christmas-2026:disabled:" + me, "1");
         if (opt.video) {
           window.YT = {
             Player: class {
@@ -524,6 +526,7 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
                 !f.rx.has(x.media_type + ":" + x.tmdb_id)),
           );
           rows.push(...f.rx.values());
+          if (opt.partialProgress) rows.push({ user_id: me, tmdb_id: 42, media_type: "tv", reaction: "disliked", created_at: now });
           if (opt.resumeSeries) {
             rows = rows.filter((row) => row.user_id !== me || row.media_type !== "tv" || row.reaction !== "liked");
             rows.push(...[15, 18, 21].map((tmdb_id) => ({
@@ -566,6 +569,8 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
           rows = [...Array.from({length: 14}, (_, i) => ({
             tmdb_show_id: 41, season_number: i < 8 ? 1 : 2, episode_number: i % 8 + 1
           })), ...f.writes.filter(w => w.input.tmdb_show_id === 41).map(w => w.input)];
+        if (opt.partialProgress && key === "episode_watched" && !q.has("tmdb_show_id"))
+          rows.push(...[42, 43].map(tmdb_show_id => ({ tmdb_show_id, season_number: 1, episode_number: 1 })));
         if (opt.notice && key === "profile_title_comments")
           rows = [{ id: uid(7), post_id: uid(7), title_id: 41, media_type: "tv", kind: "discussion",
             created_at: now, body: "Mi charla" }, { id: uid(6), post_id: uid(7), title_id: 41, media_type: "tv",
@@ -635,6 +640,18 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
         );
       }
       if (u.hostname === "api.themoviedb.org") {
+        if (opt.christmas && q.get("with_keywords") === "207317")
+          return json({ total_pages: 1, results: [data(88, s.endsWith("/tv") ? "tv" : "movie")] });
+        if (opt.christmas && s.endsWith("/keywords")) {
+          const tags = /\/(1|3)\/keywords$/.test(s) ? [{ id: 207317 }] : [];
+          return json(s.includes("/tv/") ? { results: tags } : { keywords: tags });
+        }
+        if (opt.partialProgress && s.includes("/tv/42/season/")) f.unwantedSeason = true;
+        if (opt.partialProgress && s.includes("/tv/43/season/")) return json({}, 404);
+        if (opt.partialProgress && s.endsWith("/tv/41/season/2") && !f.retried) {
+          f.retried = true;
+          return json({}, 503);
+        }
         const term = q.get("query"),
           search = term && s.includes("/search/");
         if (search && ["ViejaQA", "NuevaQA", "LentaQA"].includes(term)) {

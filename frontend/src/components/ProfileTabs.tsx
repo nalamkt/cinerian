@@ -269,6 +269,11 @@ export function ProfileTabs({
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const watchingEntries = isOwnProfile && profile?.id === userId ? profile.current_watching : EMPTY_WATCHING;
+  const dislikedSeries = useMemo(() => new Set(reactions.filter(entry =>
+    entry.mediaType === "tv" && entry.reaction === "disliked"
+  ).map(entry => entry.tmdbId)), [reactions]);
+  const visibleWatching = useMemo(() => watchingEntries.filter(entry =>
+    !dislikedSeries.has(entry.tmdbId)), [watchingEntries, dislikedSeries]);
   const [watchingMetadata, setWatchingMetadata] = useState<Record<number, { item: DiscoveryItem | null; airing: SeriesAiringInfo | null }>>({});
   const [showMutualHint, setShowMutualHint] = useState(() => {
     try {
@@ -279,6 +284,7 @@ export function ProfileTabs({
   });
   const [watchingQuery, setWatchingQuery] = useState("");
   const [watchingResults, setWatchingResults] = useState<DiscoveryItem[]>([]);
+  const visibleWatchingResults = watchingResults.filter(item => !dislikedSeries.has(item.id));
   const [isWatchingSearchOpen, setIsWatchingSearchOpen] = useState(false);
   const [isWatchingSearchLoading, setIsWatchingSearchLoading] = useState(false);
   const [watchingSearchError, setWatchingSearchError] = useState<string | null>(null);
@@ -1019,10 +1025,10 @@ export function ProfileTabs({
     ).length,
     watchlist: reactions.filter((entry) => entry.reaction === "watchlist").length,
     "mutual-likes": (canCompareWatched ? mutualWatchedItems.length : 0) + (canCompareWatchlist ? mutualWatchlistItems.length : 0),
-    watching: watchingEntries.length,
+    watching: visibleWatching.length,
     posts: posts.length
   };
-  const watchingGroups = orderWatchingItems(watchingEntries.map((entry) => ({
+  const watchingGroups = orderWatchingItems(visibleWatching.map((entry) => ({
     entry,
     item: watchingMetadata[entry.tmdbId]?.item ?? null,
     airing: watchingMetadata[entry.tmdbId]?.airing ?? null
@@ -1522,9 +1528,9 @@ export function ProfileTabs({
 
               {isWatchingSearchLoading ? (
                 <div className="profile-grid__empty">Buscando series...</div>
-              ) : watchingQuery.trim() && watchingResults.length ? (
+              ) : watchingQuery.trim() && visibleWatchingResults.length ? (
                 <div className="profile-watching-search-results profile-watching-search-results--compact">
-                  {watchingResults.map((item) => {
+                  {visibleWatchingResults.map((item) => {
                     const isAdded = watchingEntries.some((entry) => entry.tmdbId === item.id);
 
                     return (
@@ -1559,7 +1565,7 @@ export function ProfileTabs({
 
           {isActive && isOwnProfile && profile?.id === userId ? (
             <Suspense fallback={null}>
-              <ContinueWatching key={`progress-${userId}`} userId={userId} />
+              <ContinueWatching key={`progress-${userId}`} userId={userId} excluded={dislikedSeries} loadingReactions={isLoading} />
               <ResumeSeries
                 key={userId}
                 userId={userId}
@@ -1571,7 +1577,7 @@ export function ProfileTabs({
             </Suspense>
           ) : null}
 
-          {watchingEntries.length ? (
+          {visibleWatching.length ? (
             <div className="profile-watching__groups">
               {([
                 { label: "En emisión", items: watchingGroups.active },

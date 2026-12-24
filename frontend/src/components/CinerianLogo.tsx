@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { useChristmasSeason } from "../hooks/useChristmas";
 
 type CinerianLogoProps = {
   className?: string;
@@ -6,11 +7,13 @@ type CinerianLogoProps = {
 
 export function CinerianLogo({ className }: CinerianLogoProps) {
   const gradientId = useId();
+  const christmas = useChristmasSeason();
 
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
       viewBox="0 0 246.166 30.616"
+      overflow="visible"
       className={className}
       aria-label="Cinerian"
       role="img"
@@ -30,6 +33,12 @@ export function CinerianLogo({ className }: CinerianLogoProps) {
         transform="translate(-135.84 -441.588)"
         fill={`url(#${gradientId})`}
       />
+      {christmas && <g aria-hidden="true" transform="rotate(-14 12 3)" strokeLinejoin="round">
+        <path fill="#ce2433" stroke="#85152c" d="M-2 3Q3-21 16-20Q24-20 31-9L23-11L26 4Z" />
+        <path fill="#f34743" d="M2 0Q8-19 17-18Q10-14 9 0Z" />
+        <path fill="#fffaf0" stroke="#d9c8ba" d="M-3 2Q-3-2 12-2T27 2V6Q27 8 24 7Q12 4 0 7Q-3 8-3 5Z" />
+        <circle cx="31" cy="-8" r="5" fill="#fffaf0" stroke="#d9c8ba" />
+      </g>}
     </svg>
   );
 }

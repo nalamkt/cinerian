@@ -1,4 +1,6 @@
-.continue-watching h3 { margin: 0 0 12px; }
+.continue-watching { padding-bottom: 14px; }
+.continue-watching p { color: var(--muted); margin: 8px 0; }
+.continue-watching .media-linklike { min-height: 44px; }
 .continue-watching > div {
   display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
 }

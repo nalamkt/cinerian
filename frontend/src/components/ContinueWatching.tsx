@@ -5,6 +5,7 @@ import { getSeasonEpisodes, getSeriesTrackingSeasons, getTitleById } from "../li
 import { argentinaToday, dayNumber } from "../lib/watchingOrder";
 import type { EpisodeSummary } from "../types";
 import { useMediaDetails } from "./MediaDetailsModal";
+import "./ResumeSeries.css";
 import "./ContinueWatching.css";
 
 type Card = { id: number; title: string; last: MarkedEpisode; next: EpisodeSummary };
@@ -17,8 +18,7 @@ async function resolveCard(id: number, marks: MarkedEpisode[], today: string, si
   const last = regular[regular.length - 1];
   if (!last) return null;
   const seen = new Set(regular.map(code));
-  const seasons = await getSeriesTrackingSeasons(id);
-  if (!seasons.length) throw new Error("Progreso no disponible");
+  const seasons = await getSeriesTrackingSeasons(id, true);
   let gap: EpisodeSummary | undefined;
   let next: EpisodeSummary | undefined;
   // Look ahead first. Only revisit older seasons for holes if caught up.
@@ -30,8 +30,8 @@ async function resolveCard(id: number, marks: MarkedEpisode[], today: string, si
     if (episodeCount > 0 && Array.from({ length: episodeCount }, (_, i) =>
       seen.has(code({ seasonNumber, episodeNumber: i + 1 }))).every(Boolean)) continue;
     const key = id + ":" + seasonNumber;
-    const episodes = cache.get(key) ?? await getSeasonEpisodes(id, seasonNumber);
-    if (!episodes.length) throw new Error("Temporada no disponible");
+    const episodes = cache.get(key) ?? await getSeasonEpisodes(id, seasonNumber, true);
+    if (!episodes.length) continue;
     cache.set(key, episodes);
     const pending = episodes.filter(ep => ep.airDate && dayNumber(ep.airDate) !== null &&
       ep.airDate <= today && !seen.has(code(ep))).sort(order);
@@ -47,49 +47,66 @@ async function resolveCard(id: number, marks: MarkedEpisode[], today: string, si
   return { id, title: item.title, last, next };
 }
 
-export default function ContinueWatching({ userId }: { userId: string }) {
+type ProgressProps = { userId: string; excluded: ReadonlySet<number>; loadingReactions: boolean };
+
+export default function ContinueWatching(props: ProgressProps) {
+  const [open, setOpen] = useState(false);
+  return <details className="resume-series watching-progress" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Seguir viendo</summary>
+    {open && <Progress {...props} />}
+  </details>;
+}
+
+function Progress({ userId, excluded, loadingReactions }: ProgressProps) {
   const { openMediaDetails } = useMediaDetails();
   const [revision, reload] = useState(0);
   const [cards, setCards] = useState<Card[]>([]);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<number | null>(null);
-  const [confirmed, setConfirmed] = useState<number | null>(null);
   const [error, setError] = useState("");
   const seasons = useRef(new Map<string, EpisodeSummary[]>());
   useEffect(() => subscribeToConfirmedEpisodeProgress(userId, () => reload(n => n + 1)), [userId]);
   useEffect(() => {
+    if (loadingReactions) return;
     const controller = new AbortController();
     const { signal } = controller;
-    setFailed(false);
+    setFailure("");
+    setLoading(true);
     async function load() {
       const progress = await readEpisodeProgress(userId, null, signal);
       if (signal.aborted) return;
       const today = argentinaToday();
-      setCards(old => old.filter(card => progress.has(card.id)));
-      setConfirmed(previous => previous && progress.has(previous) ? previous : null);
+      setCards(old => old.filter(card => progress.has(card.id) && !excluded.has(card.id)));
       const queue = progress.entries();
       async function worker() {
         for (const [id, marks] of queue) {
           if (signal.aborted) return;
+          if (excluded.has(id)) continue;
           try {
-            const card = await resolveCard(id, marks, today, signal, seasons.current);
+            const resolve = () => resolveCard(id, marks, today, signal, seasons.current);
+            const card = await resolve().catch(() => signal.aborted ? null : resolve());
             if (signal.aborted) return;
-            setConfirmed(previous => previous === id ? null : previous);
             setCards(old => {
               const updated = old.filter(c => c.id !== id);
               if (card) updated.push(card);
               return updated.sort((a, b) => a.title.localeCompare(b.title, "es"));
             });
           } catch {
-            if (!signal.aborted) setFailed(true);
+            if (!signal.aborted) {
+              setCards(old => old.filter(card => card.id !== id));
+              setFailure("Faltan datos de algunos episodios.");
+            }
           }
         }
       }
       await Promise.all([worker(), worker(), worker()]);
     }
-    void load().catch(() => { if (!signal.aborted) setFailed(true); });
+    void load().catch(() => {
+      if (!signal.aborted) setFailure("No pudimos consultar tus episodios vistos.");
+    }).finally(() => { if (!signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [userId, revision]);
+  }, [userId, revision, excluded, loadingReactions]);
 
   async function mark({ id, next, title }: Card) {
     if (saving !== null) return;
@@ -98,7 +115,8 @@ export default function ContinueWatching({ userId }: { userId: string }) {
     try {
       await hydrateWatchedEpisodes(userId, id);
       if (!await setEpisodeWatched(userId, id, next.seasonNumber, next.episodeNumber, true)) throw new Error();
-      setConfirmed(id);
+      // Do not leave a confirmed episode actionable while refreshing the next one.
+      setCards(old => old.filter(card => card.id !== id || code(card.next) !== code(next)));
     } catch {
       setError("No se pudo marcar " + code(next) + " de " + title + ". Volvé a intentarlo.");
     } finally {
@@ -106,13 +124,11 @@ export default function ContinueWatching({ userId }: { userId: string }) {
     }
   }
 
-  if (!cards.length && !failed && !error) return null;
   return <section className="continue-watching" aria-label="Seguir viendo">
-    <h3>Seguir viendo</h3>
-    {failed && <p role="alert">No pudimos verificar todo el progreso. <button type="button" onClick={() => reload(n => n + 1)}>Reintentar</button></p>}
+    {!cards.length && !failure && <p role="status">{loading || loadingReactions ? "Buscando episodios…" : "No tenés episodios pendientes."}</p>}
     {error && <p role="alert">{error}</p>}
     <div aria-live="polite">
-      {cards.map(card => {
+      {cards.filter(card => !excluded.has(card.id)).map(card => {
         const { id, title, last, next } = card;
         return <article key={id} className="media-modal__next-episode">
           <button type="button" className="continue-watching__open" onClick={() => openMediaDetails({ id, title, mediaType: "tv" })}>
@@ -125,10 +141,11 @@ export default function ContinueWatching({ userId }: { userId: string }) {
             </span>
           </button>
           <button type="button" className="media-modal__next-episode-action"
-            disabled={saving !== null || confirmed === id}
-            aria-label={`Marcar ${code(next)} de ${title} como visto`} onClick={() => void mark(card)}>{saving === id || confirmed === id ? "…" : "✓"}</button>
+            disabled={saving !== null}
+            aria-label={`Marcar ${code(next)} de ${title} como visto`} onClick={() => void mark(card)}>{saving === id ? "…" : "✓"}</button>
         </article>;
       })}
     </div>
+    {failure && <p role="status">{failure} <button type="button" className="media-linklike" onClick={() => reload(n => n + 1)}>Reintentar</button></p>}
   </section>;
 }

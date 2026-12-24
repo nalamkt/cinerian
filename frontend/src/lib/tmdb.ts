@@ -894,11 +894,64 @@ export async function searchTitles(query: string, signal?: AbortSignal): Promise
     .map(normalizeItem);
 }
 
-export async function searchTitlesPage(query: string, page: number, signal?: AbortSignal): Promise<{ items: SearchTitle[]; totalPages: number }> {
-  if (!apiKey || !query.trim()) return { items: [], totalPages: 0 };
-  const url = new URL(`${baseUrl}/search/multi`);
+const CHRISTMAS_KEYWORD = 207317;
+const christmasMatches = new Map<string, boolean>();
+
+function rememberChristmas(key: string, value: boolean) {
+  christmasMatches.set(key, value);
+  if (christmasMatches.size > 500) christmasMatches.delete(christmasMatches.keys().next().value!);
+}
+
+// TMDB text search cannot filter by keyword. Check only the requested page.
+async function christmasOnly(items: SearchTitle[], signal?: AbortSignal) {
+  const pending = items.values();
+  let incomplete = false;
+  async function verify(item: SearchTitle, key: string) {
+    const url = new URL(baseUrl + "/" + key + "/keywords");
+    url.searchParams.set("api_key", apiKey);
+    const response = await fetch(url, { signal });
+    if (response.status === 404) return;
+    if (!response.ok) throw new Error("No se pudieron consultar las etiquetas de TMDB");
+    const data = await response.json();
+    const keywords = item.mediaType === "movie" ? data.keywords : data.results;
+    if (!Array.isArray(keywords)) throw new Error("Etiquetas no disponibles");
+    rememberChristmas(key, keywords.some(keyword => keyword.id === CHRISTMAS_KEYWORD));
+  }
+  async function worker() {
+    for (const item of pending) {
+      if (signal?.aborted) return;
+      const key = item.mediaType + "/" + item.id;
+      if (christmasMatches.has(key)) continue;
+      try { await verify(item, key); }
+      catch (error) {
+        if (signal?.aborted) throw error;
+        incomplete = true;
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  return { items: items.filter(item => christmasMatches.get(item.mediaType + "/" + item.id)), incomplete };
+}
+
+export async function searchTitlesPage(query: string, page: number, signal?: AbortSignal, christmas = false): Promise<{ items: SearchTitle[]; totalPages: number; incomplete?: boolean }> {
+  if (!apiKey || (!query.trim() && !christmas)) return { items: [], totalPages: 0 };
+  if (!query.trim()) {
+    const pages = await Promise.allSettled(["movie", "tv"].map(type => searchPage("", page, signal, type)));
+    const loaded = pages.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+    if (!loaded.length) throw new Error("Catálogo navideño no disponible");
+    const items = loaded.flatMap(result => result.items);
+    for (const item of items) rememberChristmas(item.mediaType + "/" + item.id, true);
+    return { items, totalPages: Math.max(...loaded.map(result => result.totalPages)), incomplete: loaded.length !== pages.length };
+  }
+  const result = await searchPage(query, page, signal);
+  return christmas ? { ...result, ...await christmasOnly(result.items, signal) } : result;
+}
+
+async function searchPage(query: string, page: number, signal?: AbortSignal, type?: string) {
+  const url = new URL(baseUrl + (type ? "/discover/" + type : "/search/multi"));
   url.searchParams.set("api_key", apiKey);
-  url.searchParams.set("query", query.trim());
+  if (type) url.searchParams.set("with_keywords", String(CHRISTMAS_KEYWORD));
+  else url.searchParams.set("query", query.trim());
   url.searchParams.set("include_adult", "false");
   url.searchParams.set("language", "es-MX");
   url.searchParams.set("page", String(page));
@@ -907,7 +960,8 @@ export async function searchTitlesPage(query: string, page: number, signal?: Abo
   const payload = await response.json() as { results?: Record<string, unknown>[]; total_pages?: number };
   if (!Array.isArray(payload.results) || !Number.isInteger(payload.total_pages)) throw new Error("TMDB devolvió una búsqueda inválida.");
   const seen = new Set<string>();
-  const items = payload.results.filter((raw) => (raw.media_type === "movie" || raw.media_type === "tv") && hasDisplayTitle(raw)).flatMap((raw) => {
+  const items = payload.results.filter((raw) => (type || raw.media_type === "movie" || raw.media_type === "tv") && hasDisplayTitle(raw)).flatMap((raw) => {
+    if (type) raw.media_type = type;
     const item = normalizeItem(raw);
     const key = `${item.mediaType}-${item.id}`;
     if (seen.has(key)) return [];
@@ -1592,7 +1646,7 @@ const titleCache = new Map<string, Promise<DiscoveryItem | null>>();
 
 const seriesPayloadCache = new Map<number, {
   expiresAt: number;
-  promise: Promise<Record<string, unknown> | null>;
+  promise: Promise<Record<string, unknown> | null | undefined>;
 }>();
 
 function getSeriesTrackingPayload(id: number) {
@@ -1603,7 +1657,7 @@ function getSeriesTrackingPayload(id: number) {
   url.searchParams.set("api_key", apiKey);
   url.searchParams.set("language", "es-MX");
   const promise = fetch(url).then(async (response) =>
-    response.ok ? await response.json() as Record<string, unknown> : null
+    response.ok ? await response.json() as Record<string, unknown> : response.status === 404 ? undefined : null
   );
   seriesPayloadCache.set(id, { expiresAt: now + 5 * 60_000, promise });
   if (seriesPayloadCache.size > 100) {
@@ -1620,9 +1674,11 @@ function getSeriesTrackingPayload(id: number) {
   return promise;
 }
 
-export async function getSeriesTrackingSeasons(id: number): Promise<SeasonSummary[]> {
+export async function getSeriesTrackingSeasons(id: number, reportFailure = false): Promise<SeasonSummary[]> {
   if (!apiKey) return [];
   const payload = await getSeriesTrackingPayload(id);
+  // A retired title (404) has no episodes to offer. Other HTTP failures can be retried.
+  if (reportFailure && payload === null) throw new Error("No se pudo consultar la serie");
   return payload ? parseSeasons(payload) : [];
 }
 
@@ -2125,7 +2181,8 @@ export async function getEpisodeDetails(ref: import("../types").EpisodeReference
 
 export async function getSeasonEpisodes(
   showId: number,
-  seasonNumber: number
+  seasonNumber: number,
+  reportFailure = false
 ): Promise<EpisodeSummary[]> {
   if (!apiKey) {
     return [];
@@ -2137,6 +2194,7 @@ export async function getSeasonEpisodes(
 
   const response = await fetch(url.toString());
   if (!response.ok) {
+    if (reportFailure && response.status !== 404) throw new Error("No se pudo consultar la temporada");
     return [];
   }
 

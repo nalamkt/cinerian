@@ -6,6 +6,7 @@ import { SendRecommendationModal } from "./SendRecommendationModal";
 import { WatchReviewModal } from "./WatchReviewModal";
 import { getRatedReactionLabel, RatedReactionIcon } from "./RatedReactionIcon";
 import { useDiscovery } from "../hooks/useDiscovery";
+import { useChristmasSearch } from "../hooks/useChristmas";
 import { createFeedPost, removeFeedEvent } from "../lib/feed";
 import { listProfiles, type Profile } from "../lib/auth";
 import { DISCOVER_FILTERS_UPDATED_EVENT } from "../lib/discoverFilters";
@@ -230,7 +231,12 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
   const reactionBusyRef = useRef(false);
   const [hasOpenedBrowse, setHasOpenedBrowse] = useState(false);
   const requestQuery = active ? query : "";
-  const { results, isLoading, isLoadingMore, error, partial, loadMore } = useDiscovery(requestQuery);
+  const christmas = useChristmasSearch(userId);
+  const advanced = useRef<HTMLDetailsElement>(null);
+  const christmasActive = dedicated && christmas.enabled && searchFilters.category !== "people";
+  const { results, isLoading, isLoadingMore, error, partial, loadMore } = useDiscovery(
+    searchFilters.category === "people" ? "" : requestQuery, active && christmasActive
+  );
   const visibleTitles = useMemo(() => rankSearchTitles(results, query, searchFilters), [results, query, searchFilters]);
 
   useEffect(() => { setProfileLimit(8); }, [query]);
@@ -556,7 +562,7 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
   }, [profiles, query, searchFilters.category, userId]);
 
   const hasQuery = Boolean(query.trim());
-  const extraFilterCount = searchFilters.genreIds.length + Number(searchFilters.excludeAnimation)
+  const extraFilterCount = searchFilters.genreIds.length + Number(christmasActive) + Number(searchFilters.excludeAnimation)
     + Number(searchFilters.releasedOnly) + Number(Boolean(searchFilters.yearFrom || searchFilters.yearTo));
   const isTalentCurrent = talentQuery === query.trim();
   const visibleTalentResults = isTalentCurrent && (searchFilters.category === "all" || searchFilters.category === "people") ? talentResults : [];
@@ -679,7 +685,19 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
         headerSearchSlot
       ) : showInput ? <SearchInput query={query} onQueryChange={onQueryChange} inputRef={searchInputRef} onFocus={() => setIsInputFocused(true)} /> : null}
 
-      {dedicated && hasQuery ? <div className="search-panel__filters">
+      {christmasActive && <div className="search-panel__christmas" role="status">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 2 6 10h3l-5 5h4l-5 5h18l-5-5h4l-5-5h3Z M12 20v3" />
+        </svg>
+        <span><strong>Modo Navidad</strong> activado{christmas.seasonal ? " por defecto" : ""}. Podés desactivarlo en{" "}
+          <button type="button" onClick={() => {
+            if (!advanced.current) return;
+            advanced.current.open = true;
+            advanced.current.querySelector("input")?.focus();
+          }}>Filtros</button>.
+        </span>
+      </div>}
+      {dedicated ? <div className="search-panel__filters">
         <div className="search-panel__tabs" role="group" aria-label="Tipo de resultado">
           {([ ["all", "Todo"], ["movie", "Películas"], ["tv", "Series"], ["people", "Personas"] ] as [SearchCategory, string][]).map(([category, label]) => <button key={category} type="button" className={`search-panel__tab${searchFilters.category === category ? " search-panel__tab--active" : ""}`} aria-pressed={searchFilters.category === category} onClick={() => setSearchFilters((current) => ({ ...current, category }))}>{label}</button>)}
         </div>
@@ -687,9 +705,10 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
           <label>Ordenar <select value={searchFilters.order} onChange={(event) => setSearchFilters((current) => ({ ...current, order: event.target.value as SearchOrder }))}>
             <option value="relevance">Relevancia</option><option value="popularity">Popularidad</option><option value="rating">Mejor puntuados</option><option value="newest">Más recientes</option><option value="oldest">Más antiguos</option>
           </select></label>
-          <details className="search-panel__advanced">
+          <details className="search-panel__advanced" ref={advanced}>
             <summary>Filtros{extraFilterCount > 0 ? ` (${extraFilterCount})` : ""}</summary>
             <div className="search-panel__advanced-content">
+              <label><input type="checkbox" checked={christmas.enabled} onChange={event => christmas.toggle(event.target.checked)} /> Modo Navidad</label>
               <label><input type="checkbox" checked={searchFilters.excludeAnimation} onChange={(event) => setSearchFilters((current) => ({ ...current, excludeAnimation: event.target.checked }))} /> Excluir animación</label>
               <label><input type="checkbox" checked={searchFilters.releasedOnly} onChange={(event) => setSearchFilters((current) => ({ ...current, releasedOnly: event.target.checked }))} /> Solo estrenados</label>
               <fieldset>
@@ -710,7 +729,10 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
               <label>Desde <input type="number" inputMode="numeric" min="1880" max="2100" placeholder="Año" value={searchFilters.yearFrom} onChange={(event) => setSearchFilters((current) => ({ ...current, yearFrom: event.target.value }))} /></label>
               <label>Hasta <input type="number" inputMode="numeric" min="1880" max="2100" placeholder="Año" value={searchFilters.yearTo} onChange={(event) => setSearchFilters((current) => ({ ...current, yearTo: event.target.value }))} /></label>
               <button type="button" className="filters-modal__clear" disabled={!extraFilterCount}
-                onClick={() => setSearchFilters(({ category, order }) => ({ ...DEFAULT_SEARCH_FILTERS, category, order }))}>
+                onClick={() => {
+                  christmas.toggle(false);
+                  setSearchFilters(({ category, order }) => ({ ...DEFAULT_SEARCH_FILTERS, category, order }));
+                }}>
                 Limpiar filtros
               </button>
             </div>
@@ -724,9 +746,9 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
         </button>
       ) : null}
 
-      {syncMessage || (hasQuery && isSearching) ? (
+      {syncMessage || ((hasQuery || christmasActive) && isSearching) ? (
         <div className="inline-status">
-          {syncMessage ?? "Buscando títulos y talentos..."}
+          {syncMessage ?? (christmasActive && !hasQuery ? "Buscando títulos navideños…" : "Buscando títulos y talentos...")}
         </div>
       ) : null}
 
@@ -763,9 +785,9 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
         </div>
       ) : null}
 
-      {hasQuery ? (
+      {hasQuery || christmasActive ? (
         <div className="search-result-sections">
-          {error && !results.length ? <p className="inline-status">{error}</p> : null}
+          {error && (!results.length || christmasActive) ? <p className="inline-status">{error}</p> : null}
           {visibleTalentError && !visibleTalentResults.length ? <p className="inline-status">{visibleTalentError}</p> : null}
           {profilesError ? <p className="inline-status">{profilesError}</p> : null}
           {visibleTitles.length ? (
