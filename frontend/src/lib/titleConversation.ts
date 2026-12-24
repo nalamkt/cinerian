@@ -59,7 +59,7 @@ export async function fetchTitleReplies(postId: string) {
   const pageSize = 100;
   for (let start = 0; ; start += pageSize) {
     const { data, error } = await client.from("feed_post_comments")
-      .select("id, post_id, user_id, body, created_at, contains_spoilers")
+      .select("id, post_id, user_id, body, created_at, contains_spoilers, reply_to_comment_id")
       .eq("post_id", postId)
       .order("created_at").order("id").range(start, start + pageSize - 1);
     if (error) throw error;
@@ -90,21 +90,24 @@ export async function createTitleDiscussion(input: TitleMessage & { item: { id: 
   if (error) throw error;
 }
 
-export async function createTitleReply(input: TitleMessage & { postId: string; authorId?: string }) {
+export async function createTitleReply(input: TitleMessage & { postId: string; authorId?: string; replyTo?: string }) {
   if (!supabase) throw new Error("No se pudo conectar.");
   const { data, error } = await supabase.from("feed_post_comments").insert({
-    ...titleMessage(input), post_id: input.postId
+    ...titleMessage(input), post_id: input.postId, reply_to_comment_id: input.replyTo
   }).select("id").single();
   if (error) throw error;
   if (!input.authorId || input.authorId === input.userId) return;
 
   // The reply is committed. A failed notification must never prompt a second submission.
   try {
-    const notice = await supabase.from("feed_post_comment_notifications").insert({
-      comment_id: data.id, post_id: input.postId,
-      actor_user_id: input.userId, recipient_user_id: input.authorId
-    });
-    if (notice.error) throw notice.error;
+    // Direct replies create the notice in the same transaction via the database trigger.
+    if (!input.replyTo) {
+      const notice = await supabase.from("feed_post_comment_notifications").insert({
+        comment_id: data.id, post_id: input.postId,
+        actor_user_id: input.userId, recipient_user_id: input.authorId
+      });
+      if (notice.error) throw notice.error;
+    }
     void queueInboxPushNotification({ type: "title_reply", commentId: data.id })
       .catch(() => console.warn("[push] No se pudo notificar la respuesta."));
   } catch {

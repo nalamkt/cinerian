@@ -128,7 +128,13 @@ function ConversationThread({ post, userId, enabled, onRemoved, target }: {
   const targetRef = useRef<HTMLLIElement>(null);
   const postRef = useRef<HTMLElement>(null);
   const visited = useRef(false);
-  const [replying, setReplying] = useState(false);
+  const [replying, setReplying] = useState<FeedComment | "post" | null>(null);
+  const selected = replying === "post" ? null : replying;
+  const composerInput = useRef<HTMLDivElement>(null);
+  const origin = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (replying) composerInput.current?.querySelector("textarea")?.focus();
+  }, [replying]);
   const [replies, setReplies] = useState<FeedComment[] | null>(null);
   const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -139,6 +145,7 @@ function ConversationThread({ post, userId, enabled, onRemoved, target }: {
   const id = useId();
   const review = post.type === "rating" ? parseFeedReview(post.body) : null;
   const count = replies?.length ?? post.replyCount ?? 0;
+  const authors = new Map(replies?.map(reply => [reply.id, reply.author]));
 
   useEffect(() => {
     if (!expanded || !enabled || !userId) return;
@@ -161,8 +168,9 @@ function ConversationThread({ post, userId, enabled, onRemoved, target }: {
   }, [target, replies, post.id]);
 
   function closeReply() {
-    setReplying(false);
-    replyButton.current?.focus();
+    setReplying(null);
+    const button = origin.current ?? replyButton.current;
+    requestAnimationFrame(() => button?.focus());
   }
 
   async function remove(commentId?: string) {
@@ -204,10 +212,13 @@ function ConversationThread({ post, userId, enabled, onRemoved, target }: {
       <SpoilerText body={review?.quote ?? post.body} containsSpoilers={post.containsSpoilers} />
       {enabled && userId ? (
         <div className="title-conversation__actions">
-          <button ref={replyButton} type="button" className="media-linklike" onClick={() => { setExpanded(true); setReplying(true); }}>Responder</button>
+          <button ref={replyButton} type="button" className="media-linklike" disabled={!!replying}
+            onClick={() => { origin.current = null; setExpanded(true); setReplying("post"); }}>
+            {post.userId === userId ? "Comentar" : "Responder"}
+          </button>
           {count || expanded ? (
             <button type="button" className="media-linklike" aria-expanded={expanded} aria-controls={id}
-              onClick={() => { setExpanded(!expanded); if (expanded) setReplying(false); }}>
+              disabled={!!replying} onClick={() => setExpanded(!expanded)}>
               {expanded ? "Ocultar respuestas" : count === 1 ? "Ver 1 respuesta" : `Ver ${count} respuestas`}
             </button>
           ) : null}
@@ -231,23 +242,31 @@ function ConversationThread({ post, userId, enabled, onRemoved, target }: {
             {replies?.length ? <ul className="title-conversation__replies">{replies.map((reply) => (
               <li key={reply.id} ref={target === reply.id ? targetRef : undefined} tabIndex={target === reply.id ? -1 : undefined}>
                 <strong>{reply.author}</strong> <span className="media-modal__review-meta">{reply.createdAtLabel}</span>
+                {reply.replyToCommentId ? <div className="media-modal__review-meta">
+                  En respuesta a {authors.get(reply.replyToCommentId) ?? "un comentario eliminado"}
+                </div> : null}
                 <SpoilerText body={reply.body} containsSpoilers={reply.containsSpoilers} />
                 {reply.userId === userId ? (
                   <button type="button" className="media-linklike" disabled={removing} onClick={() => void remove(reply.id)}>Eliminar respuesta</button>
+                ) : userId && enabled ? (
+                  <button type="button" className="media-linklike" disabled={!!replying}
+                    onClick={(event) => { origin.current = event.currentTarget; setReplying(reply); }}>Responder</button>
                 ) : null}
               </li>
             ))}</ul> : null}
             {failed ? <p role="status">No pudimos cargar las respuestas. <button type="button" className="media-linklike" onClick={() => setRevision((value) => value + 1)}>Reintentar</button></p>
               : replies === null && count > 0 ? <p role="status">Cargando respuestas…</p> : null}
             {replying && userId ? (
-              <Composer label={`Respuesta a ${post.author}`} action="Publicar respuesta" onCancel={closeReply}
+              <div ref={composerInput}>
+              <Composer label={`Respuesta a ${selected?.author ?? post.author}`} action="Publicar respuesta" onCancel={closeReply}
                 onSend={async (input) => {
-                  await createTitleReply({ ...input, postId: post.id, authorId: post.userId, userId });
+                  await createTitleReply({ ...input, postId: post.id, authorId: selected?.userId ?? post.userId, replyTo: selected?.id, userId });
                   closeReply();
                   setRevision((value) => value + 1);
                   setMessage("Respuesta publicada.");
                 }}
               />
+              </div>
             ) : null}
           </>
         ) : null}

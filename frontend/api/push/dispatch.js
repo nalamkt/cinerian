@@ -78,21 +78,30 @@ async function buildReplyPush(config, replyId, senderId) {
 export async function buildTitleReplyPush(config, commentId, senderId) {
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(commentId)) return null;
   const [notice] = await selectRows(config, "feed_post_comment_notifications", {
-    select: "id,recipient_user_id,post_id,feed_post_comments(user_id,post_id),feed_posts(user_id,post_type,tmdb_id,discussion_tmdb_id)",
+    select: "id,recipient_user_id,post_id,feed_post_comments(user_id,post_id,reply_to_comment_id),feed_posts(user_id,post_type,tmdb_id,discussion_tmdb_id)",
     comment_id: `eq.${commentId}`, actor_user_id: `eq.${senderId}`,
     deleted_at: "is.null", read_at: "is.null", limit: 1
   });
   const post = notice?.feed_posts;
   const reply = notice?.feed_post_comments;
   if (!post || !reply || reply.user_id !== senderId || reply.post_id !== notice.post_id ||
-      post.user_id !== notice.recipient_user_id || post.user_id === senderId) return null;
+      notice.recipient_user_id === senderId) return null;
   const review = post.post_type === "rating" && post.tmdb_id;
   if (!review && !(post.post_type === "discussion" && post.discussion_tmdb_id)) return null;
+  if (reply.reply_to_comment_id) {
+    const parent = await selectSingleById(config, "feed_post_comments", reply.reply_to_comment_id, "post_id,user_id");
+    if (!parent || parent.post_id !== notice.post_id || parent.user_id !== notice.recipient_user_id) return null;
+    if (review && post.user_id !== parent.user_id) {
+      const profile = await selectSingleById(config, "profiles", post.user_id, "visibility_settings");
+      const visibility = profile?.visibility_settings;
+      if ((visibility?.showWatched ?? visibility?.showWatchlist) !== true) return null;
+    }
+  } else if (post.user_id !== notice.recipient_user_id) return null;
   return {
-    recipientUserId: post.user_id,
+    recipientUserId: notice.recipient_user_id,
     eventKey: `inbox:title-reply:${commentId}`,
     notificationType: "inbox_message",
-    title: review ? "Respondieron a tu reseña" : "Respondieron a tu charla",
+    title: reply.reply_to_comment_id ? "Respondieron a tu comentario" : review ? "Respondieron a tu reseña" : "Respondieron a tu charla",
     body: "Tocá para abrir la conversación en Cinerian.",
     targetPath: `/?view=inbox&notice=${notice.id}`,
     metadata: { type: "title_reply", notificationId: notice.id }

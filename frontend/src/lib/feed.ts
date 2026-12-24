@@ -29,6 +29,7 @@ export type FeedPostRow = {
 };
 
 export type FeedCommentRow = {
+  reply_to_comment_id?: string | null;
   id: string;
   post_id: string;
   user_id: string;
@@ -140,6 +141,7 @@ export function mapFeedCommentRow(entry: FeedCommentRow): FeedComment {
   return {
     id: entry.id,
     postId: entry.post_id,
+    replyToCommentId: entry.reply_to_comment_id ?? undefined,
     userId: entry.user_id,
     author: profile?.display_name ?? "Cineriano",
     username: profile?.username ?? undefined,

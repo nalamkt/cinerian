@@ -48,9 +48,11 @@ type CommentNotificationRow = {
   deleted_at: string | null;
   feed_post_comments:
     | {
+        reply_to_comment_id?: string | null;
         body: string;
       }
     | {
+        reply_to_comment_id?: string | null;
         body: string;
       }[]
     | null;
@@ -415,7 +417,7 @@ export async function fetchUnreadInboxCount(userId: string): Promise<number> {
     (commentResult.error ? 0 : commentResult.count ?? 0);
 }
 
-const NOTICE_COLUMNS = "id, comment_id, post_id, actor_user_id, recipient_user_id, created_at, read_at, deleted_at, feed_post_comments(body), feed_posts(body, post_type, tmdb_id, discussion_tmdb_id, media_type)";
+const NOTICE_COLUMNS = "id, comment_id, post_id, actor_user_id, recipient_user_id, created_at, read_at, deleted_at, feed_post_comments(body, reply_to_comment_id), feed_posts(body, post_type, tmdb_id, discussion_tmdb_id, media_type)";
 
 export async function fetchCommentNotifications(userId: string, targetId?: string): Promise<CommentInboxNotification[]> {
   if (!supabase) {
@@ -488,7 +490,8 @@ export async function fetchCommentNotifications(userId: string, targetId?: strin
       actorId: row.actor_user_id,
       recipientId: row.recipient_user_id,
       actorProfile: profileMap.get(row.actor_user_id) ?? null,
-      body: conversation ? (post?.post_type === "discussion" ? "Respondió a tu charla" : "Respondió a tu reseña") : comment?.body ?? "",
+      body: conversation ? (comment?.reply_to_comment_id ? "Respondió a tu comentario" :
+        post?.post_type === "discussion" ? "Respondió a tu charla" : "Respondió a tu reseña") : comment?.body ?? "",
       createdAt: row.created_at,
       createdAtLabel: formatRelativeLabel(row.created_at),
       readAt: row.read_at,

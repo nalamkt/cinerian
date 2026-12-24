@@ -14,6 +14,21 @@ const show = (element) => element.waitFor({ state: "visible" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
 
 for (const engine of ["chromium", "webkit"]) {
+  test(`Salir por el dock sin cerrar Buscar no superpone resultados (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 390, 844, "watching");
+    await button(page, "Abrir búsqueda global").click();
+    await page.locator("#cinerian-global-search").fill("leotorres");
+    await show(page.locator(".profile-search-card").first());
+    await page.locator("#cinerian-global-search").blur();
+    await button(page, "Descubrí").click();
+    await show(page.locator(".discover-hub__deck").first());
+    assert.equal(await page.locator(".search-panel:visible").count(), 0);
+    await button(page, "Abrir búsqueda global").click();
+    await show(page.locator("#cinerian-global-search"));
+  });
+
   test(`Progreso y comentarios del perfil (${engine})`, { skip: !playwright }, async (t) => {
     const browser = await playwright[engine].launch({ headless: true });
     t.after(() => browser.close());
@@ -141,6 +156,12 @@ for (const engine of ["chromium", "webkit"]) {
     await button(page, "Ver conversación").click();
     await show(thread);
     assert.equal(await page.getByText("Secreto del final").count(), 0);
+    await button(thread, "Responder").click();
+    await page.getByRole("textbox", { name: /Respuesta a/ }).fill("Mi respuesta directa");
+    await button(page, "Publicar respuesta").click();
+    await show(page.getByText("Mi respuesta directa"));
+    assert.equal(page.qa.titleReplies.at(-1).reply_to_comment_id, page.qa.titleReplies[0].id);
+    assert.equal(page.qa.writes.filter(({ tag }) => tag === "POST feed_post_comment_notifications").length, 0);
   });
 
   test(`Compartir episodio sin votos: cancelar o copiar el enlace (${engine})`, { skip: !playwright }, async (t) => {

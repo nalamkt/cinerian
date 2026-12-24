@@ -33,7 +33,7 @@ export function InboxCommentList({ notifications, query, onQueryChange, pendingI
       <label className="inbox-search"><input type="search" value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder="Buscar comentarios" aria-label="Buscar comentarios" /></label>
       {visible.length ? <div className="inbox-comments__list">
         {visible.map((item) => <article key={item.id} className={`inbox-comments__item ${!item.readAt ? "is-unread" : ""}`}>
-          <strong>{item.actorProfile?.display_name ?? "Cineriano"} comentó tu publicación</strong>
+          <strong>{item.actorProfile?.display_name ?? "Cineriano"} {item.conversation ? "te respondió" : "comentó tu publicación"}</strong>
           <time dateTime={item.createdAt}>{item.createdAtLabel}</time>
           <p>{item.body || "El comentario ya no está disponible."}</p>
           <div className="inbox-comments__actions">

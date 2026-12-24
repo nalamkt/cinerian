@@ -140,6 +140,32 @@ test("push de charla o reseña valida relación, no expone texto y abre el aviso
   assert.equal(await build(), null);
 });
 
+test("respuesta directa a otro participante de mi reseña: destino, hilo y privacidad", async (t) => {
+  const parent = { post_id: "thread", user_id: otherUserId };
+  const visibility = { showWatched: true };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/profiles")) return Response.json([{ visibility_settings: visibility }]);
+    if (path.endsWith("/feed_post_comments")) return Response.json([parent]);
+    return Response.json([{ id: "notice", post_id: "thread", recipient_user_id: otherUserId,
+      feed_posts: { user_id: testUserId, post_type: "rating", tmdb_id: 41 },
+      feed_post_comments: { user_id: testUserId, post_id: "thread", reply_to_comment_id: "parent" } }]);
+  });
+  const build = () => buildTitleReplyPush(pushConfig, "00000000-0000-4000-8000-000000000003", testUserId);
+  const push = await build();
+  assert.equal(push.recipientUserId, otherUserId);
+  assert.match(push.title, /comentario/);
+  assert.equal(push.targetPath, "/?view=inbox&notice=notice");
+  visibility.showWatched = false;
+  assert.equal(await build(), null);
+  visibility.showWatched = true;
+  parent.post_id = "other";
+  assert.equal(await build(), null);
+  parent.post_id = "thread";
+  parent.user_id = testUserId;
+  assert.equal(await build(), null);
+});
+
 function mockHttpResponse() {
   return {
     statusCode: 0, payload: null,

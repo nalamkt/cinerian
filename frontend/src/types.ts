@@ -199,6 +199,7 @@ export type FeedEntry = {
 };
 
 export type FeedComment = {
+  replyToCommentId?: string;
   id: string;
   postId: string;
   userId: string;

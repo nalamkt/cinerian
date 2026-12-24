@@ -666,6 +666,9 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
     setSendItem(item);
   }
 
+  // Keep search state across navigation, but never render inactive results or portals.
+  if (!active) return null;
+
   return (
     <section className={`panel search-panel${hasQuery || isBrowsing || dedicated ? " is-active" : ""}${showInput ? "" : " search-panel--global"}${dedicated ? " search-panel--dedicated" : ""}`} onBlur={(event) => {
       if (!event.currentTarget.contains(event.relatedTarget)) setIsInputFocused(false);

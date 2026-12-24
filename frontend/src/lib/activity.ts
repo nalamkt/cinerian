@@ -57,7 +57,7 @@ export function collectPendingActivity(
     activity.push({
       key: `comment:${comment.id}`,
       type: "comment",
-      label: `${comment.actorProfile?.display_name ?? "Alguien"} comentó tu publicación`,
+      label: `${comment.actorProfile?.display_name ?? "Alguien"} ${comment.conversation ? "te respondió" : "comentó tu publicación"}`,
       body: comment.body || "Ver comentario",
       createdAt: comment.createdAt,
       createdAtLabel: comment.createdAtLabel,
