@@ -35,6 +35,7 @@ export function DiscoveryHub({ userId, currentWatching, canSearch, canDiscover, 
     <DiscoverySurface
       search={canSearch && (showingSearch || hasOpenedSearch) ? <Suspense fallback={null}>
         <SearchPanel
+          key={userId}
           userId={userId}
           query={query}
           active={active && showingSearch}
@@ -44,6 +45,7 @@ export function DiscoveryHub({ userId, currentWatching, canSearch, canDiscover, 
           onToggleBrowse={onToggleBrowse}
           showInput={isGlobalSearchOpen}
           dedicated={isGlobalSearchOpen}
+          showRecents={isGlobalSearchOpen}
           onClose={onCloseSearch}
           showBrowseToggle={false}
           onOpenUserProfile={onOpenUserProfile}

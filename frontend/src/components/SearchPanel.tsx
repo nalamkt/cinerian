@@ -53,18 +53,49 @@ type SearchPanelProps = {
 const RECENT_SEARCHES_KEY = "cinerian:recent-searches";
 const RECENT_SEARCHES_LIMIT = 8;
 
-function loadRecentSearches(userId: string): string[] {
+type RecentSearch =
+  | { kind: "query"; label: string; category: SearchCategory }
+  | { kind: "user"; id: string; label: string }
+  | { kind: "talent"; id: number; label: string; department: string }
+  | { kind: "movie" | "tv"; id: number; label: string };
+
+function parseRecent(value: unknown): RecentSearch | null {
+  if (typeof value === "string" && value.trim()) return { kind: "query", label: value.trim(), category: "all" };
+  if (!value || typeof value !== "object") return null;
+  const { kind, label, category, id, department } = value as Record<string, unknown>;
+  if (typeof label !== "string" || !label.trim()) return null;
+  if (kind === "query" && (category === "people" || category === "movie" || category === "tv" || category === "all"))
+    return { kind, label, category };
+  if (kind === "user" && typeof id === "string" && id) return { kind, id, label };
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return null;
+  if (kind === "talent" && typeof department === "string") return { kind, id, label, department };
+  if (kind === "movie" || kind === "tv") return { kind, id, label };
+  return null;
+}
+
+function recentKey(entry: RecentSearch) {
+  return entry.kind === "query" ? `query:${entry.category}:${entry.label.toLowerCase()}` : `${entry.kind}:${entry.id}`;
+}
+
+function recentType(entry: RecentSearch) {
+  if (entry.kind === "user") return "Usuario de Cinerian";
+  if (entry.kind === "talent") return entry.department || "Persona";
+  if (entry.kind === "query") return { people: "Personas", all: "", movie: "Películas", tv: "Series" }[entry.category];
+  return entry.kind === "tv" ? "Serie" : "Película";
+}
+
+function loadRecentSearches(userId: string): RecentSearch[] {
   try {
     const raw = window.localStorage.getItem(`${RECENT_SEARCHES_KEY}:${userId}`);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === "string") : [];
+    return Array.isArray(parsed) ? parsed.map(parseRecent).filter((entry): entry is RecentSearch => entry !== null).slice(0, RECENT_SEARCHES_LIMIT) : [];
   } catch {
     return [];
   }
 }
 
-function persistRecentSearches(userId: string, values: string[]) {
+function persistRecentSearches(userId: string, values: RecentSearch[]) {
   try {
     window.localStorage.setItem(`${RECENT_SEARCHES_KEY}:${userId}`, JSON.stringify(values));
   } catch {
@@ -184,7 +215,8 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
   const [isTalentLoading, setIsTalentLoading] = useState(false);
   const [talentError, setTalentError] = useState<string | null>(null);
   const [isInputFocused, setIsInputFocused] = useState(false);
-  const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches(userId));
+  const [recentSearches, setRecentSearches] = useState(() => loadRecentSearches(userId));
+  const recentTimer = useRef<number | undefined>(undefined);
   const [searchFilters, setSearchFilters] = useState<SearchFilters>(DEFAULT_SEARCH_FILTERS);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const headerSearchSlot = useDesktopHeaderSearchSlot(dedicated && showInput);
@@ -201,36 +233,54 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
   const { results, isLoading, isLoadingMore, error, partial, loadMore } = useDiscovery(requestQuery);
   const visibleTitles = useMemo(() => rankSearchTitles(results, query, searchFilters), [results, query, searchFilters]);
 
-  useEffect(() => {
-    setRecentSearches(loadRecentSearches(userId));
-  }, [userId]);
-
   useEffect(() => { setProfileLimit(8); }, [query]);
+
+  function remember(entry: RecentSearch, replacedQuery?: string) {
+    window.clearTimeout(recentTimer.current);
+    const current = loadRecentSearches(userId);
+    const next = [entry, ...current.filter((item) =>
+      recentKey(item) !== recentKey(entry) && recentKey(item) !== replacedQuery
+    )].slice(0, RECENT_SEARCHES_LIMIT);
+    persistRecentSearches(userId, next);
+    setRecentSearches(next);
+  }
 
   useEffect(() => {
     const trimmed = query.trim();
-    if (!trimmed || trimmed.length < 2) return;
+    if (!active || trimmed.length < 2) return;
 
-    const timeoutId = window.setTimeout(() => {
-      setRecentSearches((current) => {
-        const next = [trimmed, ...current.filter((entry) => entry.toLowerCase() !== trimmed.toLowerCase())].slice(
-          0,
-          RECENT_SEARCHES_LIMIT
-        );
-        persistRecentSearches(userId, next);
-        return next;
-      });
+    recentTimer.current = window.setTimeout(() => {
+      remember({ kind: "query", label: trimmed, category: searchFilters.category });
     }, 900);
 
-    return () => window.clearTimeout(timeoutId);
-  }, [query, userId]);
+    return () => window.clearTimeout(recentTimer.current);
+  }, [active, query, userId, searchFilters.category]);
 
-  function removeRecentSearch(term: string) {
-    setRecentSearches((current) => {
-      const next = current.filter((entry) => entry !== term);
-      persistRecentSearches(userId, next);
-      return next;
-    });
+  function openRecent(entry: RecentSearch, talent?: TalentSearchItem) {
+    if (entry.kind === "query") {
+      setSearchFilters((current) => ({ ...current, category: entry.category }));
+      onQueryChange(entry.label);
+      return;
+    }
+    remember(entry, recentKey({ kind: "query", label: query.trim(), category: searchFilters.category }));
+    if (entry.kind === "user") {
+      const profile = profiles.find((item) => item.id === entry.id);
+      if (profile) onOpenUserProfile({ userId: profile.id, username: profile.username });
+      else {
+        setSearchFilters((current) => ({ ...current, category: "people" }));
+        onQueryChange(entry.label);
+      }
+    } else if (entry.kind === "talent") {
+      openTalentDetails(talent ?? { id: entry.id, name: entry.label, knownForDepartment: entry.department, profileUrl: null, knownForTitles: [] });
+    } else {
+      openMediaDetails({ id: entry.id, mediaType: entry.kind, title: entry.label });
+    }
+  }
+
+  function removeRecentSearch(entry: RecentSearch) {
+    const next = recentSearches.filter((item) => recentKey(item) !== recentKey(entry));
+    persistRecentSearches(userId, next);
+    setRecentSearches(next);
   }
 
   function clearRecentSearches() {
@@ -680,10 +730,10 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
         </div>
       ) : null}
 
-      {showRecents && !hasQuery && isInputFocused && recentSearches.length ? (
+      {active && showRecents && !hasQuery && (dedicated || isInputFocused) && recentSearches.length ? (
         <div className="search-panel__recents">
           <div className="search-panel__recents-header">
-            <p>Busquedas recientes</p>
+            <p>Búsquedas recientes</p>
             <button
               type="button"
               className="search-panel__recents-clear"
@@ -693,16 +743,19 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
               Limpiar
             </button>
           </div>
-          {recentSearches.map((term) => (
-            <div key={term} className="search-panel__recent">
-              <button type="button" className="search-panel__recent-choice" onMouseDown={(event) => event.preventDefault()} onClick={() => onQueryChange(term)}>
+          {recentSearches.map((entry) => (
+            <div key={recentKey(entry)} className="search-panel__recent">
+              <button type="button" className="search-panel__recent-choice" onMouseDown={(event) => event.preventDefault()} onClick={() => openRecent(entry)}>
                 <svg className="search-panel__recent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                   <circle cx="11" cy="11" r="7" />
                   <path d="m20 20-3.5-3.5" strokeLinecap="round" />
                 </svg>
-                <span className="search-panel__recent-label">{term}</span>
+                <span className="search-panel__recent-label">
+                  {entry.label}
+                  {recentType(entry) && <small>{recentType(entry)}</small>}
+                </span>
               </button>
-              <button type="button" aria-label={`Eliminar ${term}`} className="search-panel__recent-remove" onMouseDown={(event) => event.preventDefault()} onClick={() => removeRecentSearch(term)}>
+              <button type="button" aria-label={`Eliminar ${entry.label} ${recentType(entry)}`.trim()} className="search-panel__recent-remove" onMouseDown={(event) => event.preventDefault()} onClick={() => removeRecentSearch(entry)}>
                 ×
               </button>
             </div>
@@ -727,7 +780,7 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
               className="media-card media-card--interactive"
               key={`${item.mediaType}-${item.id}`}
             >
-              <button type="button" className="media-card__open" aria-label={`Ver detalles de ${item.title}`} onClick={() => openMediaDetails(item)} />
+              <button type="button" className="media-card__open" aria-label={`Ver detalles de ${item.title}`} onClick={() => openRecent({ kind: item.mediaType, id: item.id, label: item.title })} />
               <div className="title-card__poster-wrap">
                 <CatalogPoster item={item} />
               </div>
@@ -818,7 +871,7 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
               key={profile.id}
               type="button"
               className="profile-search-card"
-              onClick={() => onOpenUserProfile({ userId: profile.id, username: profile.username })}
+              onClick={() => openRecent({ kind: "user", id: profile.id, label: "@" + profile.username })}
             >
               <span className="profile-search-card__avatar" aria-hidden="true">
                 {profile.avatar_url ? (
@@ -851,7 +904,7 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
               key={talent.id}
               type="button"
               className="talent-search-card"
-              onClick={() => openTalentDetails(talent)}
+              onClick={() => openRecent({ kind: "talent", id: talent.id, label: talent.name, department: talent.knownForDepartment }, talent)}
             >
               <img src={talent.profileUrl ?? "/images/base.png"} alt={talent.name} />
               <span className="talent-search-card__copy">

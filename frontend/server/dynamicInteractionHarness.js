@@ -564,6 +564,9 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
           ];
         if (opt.resumeSeries && key === "episode_watched" && q.get("tmdb_show_id")?.includes("18"))
           rows = [{ tmdb_show_id: 18, season_number: 2, episode_number: 1 }];
+        if (opt.completedSeasons && key === "episode_watched" && q.get("tmdb_show_id") === "eq.41")
+          rows = [1, 2].flatMap((season_number) =>
+            Array.from({ length: 8 }, (_, index) => ({ season_number, episode_number: index + 1 })));
         if (opt.notice && key === "feed_post_comment_notifications") {
           rows = opt.oldNotice && !q.has("id") ? [] : [{
             id: uid(5), post_id: uid(7), comment_id: uid(6), recipient_user_id: me, actor_user_id: uid(2),

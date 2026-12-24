@@ -14,6 +14,69 @@ const show = (element) => element.waitFor({ state: "visible" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
 
 for (const engine of ["chromium", "webkit"]) {
+  test(`Historial conserva perfiles, talentos y búsquedas anteriores (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 390, 844, "watching", "ok", { enrichEpisode: true });
+    const open = () => page.getByRole("button", { name: /Abrir búsqueda global/ }).filter({ visible: true }).first().click();
+    const input = page.locator("#cinerian-global-search");
+    const history = page.locator(".search-panel__recents");
+    await page.evaluate(() => localStorage.setItem("cinerian:recent-searches:00000000-0000-4000-8000-000000000001", '["Anterior"]'));
+    await open();
+    await show(button(history, "Anterior"));
+    await input.fill("Juana");
+    await page.locator(".talent-search-card").first().click();
+    await show(page.locator(".talent-modal__credit").first());
+    await button(page, "Volver").click();
+    await input.fill("leotorres");
+    await page.locator(".profile-search-card").filter({ hasText: "@leotorres" }).click();
+    await page.goto("http://localhost:4189/?view=watching");
+    await open();
+    await show(history.getByText("Usuario de Cinerian"));
+    await show(history.getByText("Actor / Actriz"));
+    await history.locator(".search-panel__recent-choice").filter({ hasText: "Juana Prueba" }).click();
+    await show(page.locator(".talent-modal__credit").first());
+    await button(page, "Volver").click();
+    await history.locator(".search-panel__recent-choice").filter({ hasText: "@leotorres" }).click();
+    await page.waitForURL(/leotorres/);
+  });
+
+  test(`Temporadas vistas sin desplegar e historial privado de búsqueda (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 390, 844, "watching", "ok", { completedSeasons: true });
+    const requested = [];
+    page.on("request", (req) => requested.push(new URL(req.url()).pathname));
+    await button(page, "Horizonte").click();
+    const checks = page.locator(".media-modal__season-watched.is-active");
+    await show(checks.nth(1));
+    assert.equal(await page.locator(".media-modal__season.is-expanded").count(), 0);
+    assert.equal(requested.includes("/3/tv/41/season/2"), false);
+    await checks.nth(1).click();
+    await show(button(page, "Marcar temporada como vista"));
+    assert.equal(await checks.count(), 1);
+    await button(page, "Volver").click();
+
+    await page.evaluate(() => localStorage.setItem("cinerian:recent-searches:otro", '["Otra cuenta"]'));
+    const openSearch = () => page.getByRole("button", { name: /Abrir búsqueda global/ }).filter({ visible: true }).first().click();
+    await openSearch();
+    const input = page.locator("#cinerian-global-search");
+    await input.fill("Horizonte");
+    await page.waitForFunction(() => Object.keys(localStorage).some((key) =>
+      key.startsWith("cinerian:recent-searches:") && localStorage.getItem(key).includes("Horizonte")));
+    await page.reload();
+    await openSearch();
+    const history = page.locator(".search-panel__recents");
+    await show(history);
+    assert.equal(await history.getByText("Otra cuenta").count(), 0);
+    assert.ok((await history.boundingBox()).y >= (await input.boundingBox()).y + (await input.boundingBox()).height);
+    await button(history, "Horizonte").click();
+    await page.waitForFunction(() => document.querySelector("#cinerian-global-search").value === "Horizonte");
+    await button(page, "Borrar búsqueda").click();
+    await button(history, "Eliminar Horizonte").click();
+    await history.waitFor({ state: "detached" });
+  });
+
   test(`Aviso abre la respuesta dentro de la charla sin revelar spoilers (${engine})`, { skip: !playwright }, async (t) => {
     const browser = await playwright[engine].launch({ headless: true });
     t.after(() => browser.close());

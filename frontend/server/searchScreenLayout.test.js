@@ -15,9 +15,9 @@ test("la lupa abre la pantalla dedicada sin recrear el buscador flotante", () =>
   assert.match(app, /app-shell--search/);
 });
 
-test("historial y Catálogo permanecen disponibles internamente pero ocultos", () => {
-  assert.match(panel, /showRecents = false/);
-  assert.match(panel, /showRecents && !hasQuery && isInputFocused/);
+test("la búsqueda dedicada muestra el historial sin consulta y mantiene Catálogo oculto", () => {
+  assert.match(hub, /showRecents=\{isGlobalSearchOpen\}/);
+  assert.match(panel, /active && showRecents && !hasQuery/);
   assert.match(hub, /showBrowseToggle=\{false\}/);
   assert.match(panel, /persistRecentSearches\(userId, next\)/);
 });

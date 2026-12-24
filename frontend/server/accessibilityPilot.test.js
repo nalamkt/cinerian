@@ -13,7 +13,7 @@ const { isImeConfirmingEnter } = await vite.ssrLoadModule("/src/lib/ime.ts");
 
 test("los resultados tienen un botón de ficha independiente de las reacciones", () => {
   const card = search.slice(search.indexOf("<article\n              className=\"media-card media-card--interactive\""), search.indexOf("</article>", search.indexOf("<article\n              className=\"media-card media-card--interactive\"")));
-  assert.match(card, /<button type="button" className="media-card__open" aria-label={`Ver detalles de \$\{item\.title\}`} onClick=\{\(\) => openMediaDetails\(item\)\} \/>/);
+  assert.match(card, /<button type="button" className="media-card__open" aria-label=.*item\.title.*onClick=.*openRecent\(/);
   assert.doesNotMatch(card.slice(0, card.indexOf("<button")), /onClick=/);
   assert.match(card, /<div className="action-row">[\s\S]*?handleReaction\(item, "watchlist"\)/);
   assert.match(styles, /\.search-result-section \.media-card__open:focus-visible\s*\{[^}]*outline:/);
@@ -21,9 +21,10 @@ test("los resultados tienen un botón de ficha independiente de las reacciones",
 });
 
 test("el historial usa dos botones hermanos que permanecen accesibles al tabular", () => {
-  const row = search.slice(search.indexOf("<div key={term} className=\"search-panel__recent\">"), search.indexOf("</div>", search.indexOf("<div key={term} className=\"search-panel__recent\">")));
-  assert.match(row, /className="search-panel__recent-choice"[\s\S]*?onClick=\{\(\) => onQueryChange\(term\)\}/);
-  assert.match(row, /<\/button>\s*<button type="button" aria-label={`Eliminar \$\{term\}`} className="search-panel__recent-remove"/);
+  const start = search.indexOf('className="search-panel__recent"');
+  const row = search.slice(start, search.indexOf("</div>", start));
+  assert.match(row, /className="search-panel__recent-choice"[\s\S]*?onClick=\{\(\) => openRecent\(entry\)\}/);
+  assert.match(row, /<\/button>\s*<button type="button" aria-label=.*Eliminar .*entry\.label.*className="search-panel__recent-remove"/);
   assert.doesNotMatch(row, /role="button"/);
   assert.match(search, /if \(!event\.currentTarget\.contains\(event\.relatedTarget\)\) setIsInputFocused\(false\)/);
   assert.match(styles, /\.search-panel__recent-choice:focus-visible,[\s\S]*?\.search-panel__recent-remove:focus-visible/);

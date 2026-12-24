@@ -81,31 +81,14 @@ export function SeasonsSection({ showId, showTitle, seasons, onOpenEpisode, user
     }
   }
 
-  function isSeasonFullyWatched(season: SeasonSummary) {
+  function seasonNumbers(season: SeasonSummary) {
     const episodes = episodesBySeason[season.seasonNumber];
-    if (!episodes || episodes.length === 0) {
-      return false;
-    }
-    return episodes.every((episode) =>
-      watchedKeys.has(`${showId}:${episode.seasonNumber}:${episode.episodeNumber}`)
-    );
+    // Use the same numbering as computeNextEpisode until TMDB provides the actual list.
+    return episodes?.length
+      ? episodes.map((episode) => episode.episodeNumber)
+      : Array.from({ length: season.episodeCount }, (_, index) => index + 1);
   }
 
-  function handleToggleSeasonWatched(season: SeasonSummary) {
-    if (!userId) return;
-    const episodes = episodesBySeason[season.seasonNumber];
-    if (!episodes || episodes.length === 0) {
-      return;
-    }
-    const alreadyAll = isSeasonFullyWatched(season);
-    void setSeasonWatched(
-      userId,
-      showId,
-      season.seasonNumber,
-      episodes.map((episode) => episode.episodeNumber),
-      !alreadyAll
-    );
-  }
 
   const nextEpisode = useMemo(
     () => computeNextEpisode(showId, seasons, watchedKeys),
@@ -187,7 +170,10 @@ export function SeasonsSection({ showId, showTitle, seasons, onOpenEpisode, user
         {visibleSeasons.map((season) => {
           const isExpanded = expandedSeason === season.seasonNumber;
           const episodes = episodesBySeason[season.seasonNumber];
-          const fullyWatched = isSeasonFullyWatched(season);
+          const numbers = seasonNumbers(season);
+          const fullyWatched = numbers.length > 0 && numbers.every((number) =>
+            watchedKeys.has(`${showId}:${season.seasonNumber}:${number}`)
+          );
           const isLoading = loadingSeasons.has(season.seasonNumber);
           return (
             <article
@@ -227,13 +213,14 @@ export function SeasonsSection({ showId, showTitle, seasons, onOpenEpisode, user
                     </span>
                   </div>
                 </button>
-                {episodes && userId ? (
+                {userId && (fullyWatched || Boolean(episodes?.length)) ? (
                   <button
                     type="button"
                     className={`media-modal__season-watched ${
                       fullyWatched ? "is-active" : ""
                     }`}
-                    onClick={() => handleToggleSeasonWatched(season)}
+                    onClick={() => void setSeasonWatched(userId, showId, season.seasonNumber, numbers, !fullyWatched)}
+                    aria-pressed={fullyWatched}
                     aria-label={fullyWatched ? "Desmarcar temporada" : "Marcar temporada como vista"}
                   >
                     <SeasonIcon name="check" />
