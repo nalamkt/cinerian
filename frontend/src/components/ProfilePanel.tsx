@@ -20,8 +20,10 @@ type ProfilePanelProps = {
   headerAction?: ReactNode;
   readOnly?: boolean;
   watchingOnly?: boolean;
+  isActive?: boolean;
   watchlistOnly?: boolean;
   onProfileUpdated?: (profile: Profile) => void;
+  onWatchingUpdated?: (profile: Profile) => void;
   onOpenUserProfile?: (profile: { userId: string; username?: string }) => void;
   onNavigateToSearch?: () => void;
   onNavigateToWatching?: () => void;
@@ -38,8 +40,10 @@ export function ProfilePanel({
   headerAction,
   readOnly = false,
   watchingOnly = false,
+  isActive = true,
   watchlistOnly = false,
   onProfileUpdated,
+  onWatchingUpdated,
   onOpenUserProfile,
   onNavigateToSearch,
   onNavigateToWatching
@@ -383,8 +387,9 @@ export function ProfilePanel({
         isOwnProfile={isOwnProfile}
         profile={profile}
         visibilitySettings={visibilitySettings}
-        onProfileUpdated={onProfileUpdated}
+        onProfileUpdated={onWatchingUpdated ?? onProfileUpdated}
         watchingOnly={watchingOnly}
+        isActive={isActive}
         watchlistOnly={watchlistOnly}
       />
     </section>

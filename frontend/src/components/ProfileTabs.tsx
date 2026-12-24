@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMediaDetails } from "./MediaDetailsModal";
 import { LoadingState } from "./LoadingState";
@@ -63,6 +63,8 @@ import {
 import type { DiscoveryItem, FeedEntry, SeriesAiringInfo } from "../types";
 import { argentinaToday, orderWatchingItems } from "../lib/watchingOrder";
 import { sharedWatchlistKeys } from "../lib/mutualWatchlist";
+const ResumeSeries = lazy(() => import("./ResumeSeries").then(({ ResumeSeries }) => ({ default: ResumeSeries })));
+const EMPTY_WATCHING: CurrentWatchingEntry[] = [];
 
 type ProfileTabsProps = {
   userId: string;
@@ -73,6 +75,7 @@ type ProfileTabsProps = {
   visibilitySettings?: ProfileVisibilitySettings;
   onProfileUpdated?: (profile: Profile) => void;
   watchingOnly?: boolean;
+  isActive?: boolean;
   watchlistOnly?: boolean;
 };
 
@@ -219,12 +222,6 @@ function describeRankingWatchers(watchers: Array<{ reaction: RatedReaction }>) {
     .join(" · ")}`;
 }
 
-type WatchingItem = {
-  entry: CurrentWatchingEntry;
-  item: DiscoveryItem;
-  airing: SeriesAiringInfo | null;
-};
-
 // La pestana "Vistas" agrupa dos reacciones, asi que el id de pestana ya no
 // mapea 1:1 contra el valor guardado en la base.
 const TAB_REACTIONS: Partial<Record<TabId, RecommendationReaction[]>> = {
@@ -255,6 +252,7 @@ export function ProfileTabs({
   visibilitySettings,
   onProfileUpdated,
   watchingOnly = false,
+  isActive = true,
   watchlistOnly = false
 }: ProfileTabsProps) {
   const { openMediaDetails, isMediaDetailsOpen } = useMediaDetails();
@@ -267,8 +265,8 @@ export function ProfileTabs({
   const [isLoading, setIsLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const [watchingEntries, setWatchingEntries] = useState<CurrentWatchingEntry[]>([]);
-  const [watchingItems, setWatchingItems] = useState<WatchingItem[]>([]);
+  const watchingEntries = isOwnProfile && profile?.id === userId ? profile.current_watching : EMPTY_WATCHING;
+  const [watchingMetadata, setWatchingMetadata] = useState<Record<number, { item: DiscoveryItem | null; airing: SeriesAiringInfo | null }>>({});
   const [showMutualHint, setShowMutualHint] = useState(() => {
     try {
       return !window.localStorage.getItem(`cinerian:mutual-hint-seen:${viewerUserId}`);
@@ -285,10 +283,6 @@ export function ProfileTabs({
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [editingBody, setEditingBody] = useState("");
 
-  useEffect(() => {
-    setWatchingEntries(profile?.current_watching ?? []);
-  }, [profile]);
-
   function dismissMutualHint() {
     setShowMutualHint(false);
     if (viewerUserId) {
@@ -299,56 +293,6 @@ export function ProfileTabs({
       }
     }
   }
-
-  useEffect(() => {
-    let isMounted = true;
-
-    async function loadWatchingItems() {
-      if (!watchingEntries.length) {
-        setWatchingItems([]);
-        return;
-      }
-
-      const resolved = await Promise.all(
-        watchingEntries.map(async (entry) => {
-          const [item, airing] = await Promise.all([
-            getTitleById(entry.tmdbId, "tv"),
-            getSeriesAiringInfo(entry.tmdbId)
-          ]);
-
-          if (!item || item.mediaType !== "tv") {
-            return null;
-          }
-
-          return {
-            entry,
-            item,
-            airing
-          } satisfies WatchingItem;
-        })
-      );
-
-      if (!isMounted) {
-        return;
-      }
-
-      setWatchingItems(
-        resolved
-          .filter((entry): entry is WatchingItem => Boolean(entry))
-          .sort((left, right) => right.entry.addedAt.localeCompare(left.entry.addedAt))
-      );
-    }
-
-    void loadWatchingItems().catch(() => {
-      if (isMounted) {
-        setWatchingItems([]);
-      }
-    });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [watchingEntries]);
 
   useEffect(() => {
     if (!isWatchingSearchOpen) {
@@ -383,24 +327,28 @@ export function ProfileTabs({
   }, [isWatchingSearchOpen, watchingQuery]);
 
   useEffect(() => {
+    if (!isActive) return;
     let isMounted = true;
+    let generation = 0;
 
     async function loadProfileMedia() {
+      const request = ++generation;
       setIsLoading(true);
 
       try {
         const [results, ownPosts, viewerResults] = await Promise.all([
           fetchStoredReactions(userId),
-          fetchUserTextPosts(userId),
+          watchingOnly ? Promise.resolve([]) : fetchUserTextPosts(userId),
           viewerUserId && viewerUserId !== userId ? fetchStoredReactions(viewerUserId) : Promise.resolve([])
         ]);
-        if (!isMounted) {
+        if (!isMounted || request !== generation) {
           return;
         }
 
         setReactions(results);
         setViewerReactions(viewerResults);
         setPosts(ownPosts);
+        if (watchingOnly) return;
 
         const detailed = await Promise.all(
           results
@@ -416,7 +364,7 @@ export function ProfileTabs({
             })
         );
 
-        if (!isMounted) {
+        if (!isMounted || request !== generation) {
           return;
         }
 
@@ -431,8 +379,10 @@ export function ProfileTabs({
 
         setTitles(nextTitles);
         setSyncMessage(null);
+      } catch {
+        // A failed refresh must not replace the last confirmed profile content.
       } finally {
-        if (isMounted) {
+        if (isMounted && request === generation) {
           setIsLoading(false);
         }
       }
@@ -454,7 +404,7 @@ export function ProfileTabs({
       isMounted = false;
       window.removeEventListener(REACTIONS_UPDATED_EVENT, handleReactionsUpdated as EventListener);
     };
-  }, [userId, viewerUserId]);
+  }, [userId, viewerUserId, watchingOnly, isActive]);
 
   const visibleTabs = useMemo(() => {
     const tabs: TabId[] = [];
@@ -480,6 +430,24 @@ export function ProfileTabs({
     return tabs;
   }, [isOwnProfile, viewerUserId, visibilitySettings?.showWatched, visibilitySettings?.showWatchlist]);
   const activeTab: TabId = watchlistOnly ? "watchlist" : watchingOnly ? "watching" : visibleTabs.includes(selectedTab) ? selectedTab : visibleTabs[0] ?? "posts";
+  useEffect(() => {
+    if (activeTab !== "watching" || !isActive) return;
+    let active = true;
+    for (const { tmdbId } of watchingEntries) {
+      void Promise.all([
+        getTitleById(tmdbId, "tv").catch(() => null),
+        getSeriesAiringInfo(tmdbId).catch(() => null)
+      ]).then(([item, airing]) => {
+        if (active && (item || airing)) {
+          setWatchingMetadata((current) => ({
+            ...current,
+            [tmdbId]: { item: item ?? current[tmdbId]?.item ?? null, airing: airing ?? current[tmdbId]?.airing ?? null }
+          }));
+        }
+      });
+    }
+    return () => { active = false; };
+  }, [activeTab, watchingEntries, isActive]);
 
   useEffect(() => {
     if (!visibleTabs.includes(selectedTab)) {
@@ -1050,7 +1018,11 @@ export function ProfileTabs({
     watching: watchingEntries.length,
     posts: posts.length
   };
-  const watchingGroups = orderWatchingItems(watchingItems, argentinaToday());
+  const watchingGroups = orderWatchingItems(watchingEntries.map((entry) => ({
+    entry,
+    item: watchingMetadata[entry.tmdbId]?.item ?? null,
+    airing: watchingMetadata[entry.tmdbId]?.airing ?? null
+  })), argentinaToday());
 
   async function handleRemove(item: DiscoveryItem) {
     const tabReactions = TAB_REACTIONS[activeTab];
@@ -1128,10 +1100,9 @@ export function ProfileTabs({
       setIsSyncing(true);
       setSyncMessage(null);
 
-      const result = await changeCurrentWatching(profile.id, { add: { tmdbId: item.id, mediaType: "tv", addedAt } });
+      const result = await changeCurrentWatching(profile.id, { add: { tmdbId: item.id, mediaType: "tv", title: item.title, addedAt } });
       addedToWatching = result.changed;
       onProfileUpdated(result.profile);
-      setWatchingEntries(result.profile.current_watching);
       await removeStoredReaction(userId, item, "watchlist");
       dropFromWatchlist(item);
       setToast({
@@ -1141,7 +1112,6 @@ export function ProfileTabs({
           if (addedToWatching) {
             const { profile: confirmed } = await changeCurrentWatching(profile.id, { remove: item.id, addedAt });
             onProfileUpdated(confirmed);
-            setWatchingEntries(confirmed.current_watching);
           }
         }
       });
@@ -1327,11 +1297,10 @@ export function ProfileTabs({
       setWatchingSearchError(null);
       const { profile: nextProfile } = await changeCurrentWatching(profile.id, change);
       onProfileUpdated(nextProfile);
-      setWatchingEntries(nextProfile.current_watching);
       return true;
     } catch {
       const message = "No pude guardar la lista de series que estás viendo. Probá de nuevo.";
-      if ("add" in change) setWatchingSearchError(message);
+      if ("add" in change && isWatchingSearchOpen) setWatchingSearchError(message);
       else setSyncMessage(message);
       return false;
     } finally {
@@ -1354,6 +1323,7 @@ export function ProfileTabs({
       add: {
         tmdbId: item.id,
         mediaType: "tv",
+        title: item.title,
         addedAt: new Date().toISOString()
       }
     })) setIsWatchingSearchOpen(false);
@@ -1503,9 +1473,9 @@ export function ProfileTabs({
         })}
       </div> : null}
 
-      {!readOnly && syncMessage ? <div className="inline-status">{syncMessage}</div> : null}
+      {!readOnly && syncMessage ? <div className="inline-status" role="status">{syncMessage}</div> : null}
 
-      {isLoading ? (
+      {isLoading && activeTab !== "watching" ? (
         <LoadingState label={isOwnProfile ? "Cargando tu videoteca..." : "Cargando este perfil..."} />
       ) : activeTab === "watching" ? (
         <div className="profile-watching">
@@ -1579,7 +1549,20 @@ export function ProfileTabs({
             </div>
           ) : null}
 
-          {watchingItems.length ? (
+          {isActive && isOwnProfile && profile?.id === userId ? (
+            <Suspense fallback={null}>
+              <ResumeSeries
+                key={userId}
+                userId={userId}
+                reactions={reactions}
+                watchingEntries={watchingEntries}
+                isBusy={isSyncing}
+                onAdd={handleAddWatching}
+              />
+            </Suspense>
+          ) : null}
+
+          {watchingEntries.length ? (
             <div className="profile-watching__groups">
               {([
                 { label: "En emisión", items: watchingGroups.active },
@@ -1590,8 +1573,8 @@ export function ProfileTabs({
                   <h4>{group.label}</h4>
                   <div className="profile-watching__list">
               {group.items.map(({ entry, item, airing }) => (
-                <article key={entry.tmdbId} className="profile-watching-card">
-                  <div className="detail-poster detail-poster--grid" onClick={() => openMediaDetails(item)}>
+                <article key={entry.tmdbId} className={`profile-watching-card${item?.posterUrl ? "" : " profile-watching-card--no-poster"}`}>
+                  {item?.posterUrl ? <div className="detail-poster detail-poster--grid" onClick={() => openMediaDetails(item)}>
                     <img
                       src={item.posterUrl}
                       alt={item.title}
@@ -1600,16 +1583,22 @@ export function ProfileTabs({
                     <span className="detail-poster__hint" aria-hidden="true">
                       Ver detalles
                     </span>
-                  </div>
+                  </div> : null}
 
                   <div className="profile-watching-card__copy">
                     <div className="profile-watching-card__topline">
                       <div>
-                        <strong className="media-linklike" onClick={() => openMediaDetails(item)}>
-                          {item.title}
-                        </strong>
+                        {item || entry.title ? (
+                          <button
+                            type="button"
+                            className="media-linklike profile-watching__title"
+                            onClick={() => openMediaDetails(item ?? { id: entry.tmdbId, mediaType: "tv", title: entry.title ?? "" })}
+                          >
+                            {item?.title ?? entry.title}
+                          </button>
+                        ) : <strong>Serie agregada a Viendo</strong>}
                         <span>
-                          Serie{item.year ? ` • ${item.year}` : ""}
+                          Serie{item?.year ? ` • ${item.year}` : ""}
                           {airing?.statusLabel ? ` • TMDB: ${airing.statusLabel}` : ""}
                         </span>
                       </div>
@@ -1637,7 +1626,7 @@ export function ProfileTabs({
                       </span>
                     </div>
 
-                    <WatchNowRow item={item} />
+                    {item ? <WatchNowRow item={item} /> : null}
                   </div>
                 </article>
               ))}

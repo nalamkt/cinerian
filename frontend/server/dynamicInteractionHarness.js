@@ -200,6 +200,8 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
     rx: new Map(),
     removed: new Set(),
     replyRows: [],
+    titlePosts: [],
+    titleReplies: [],
     profile: shared?.profile ?? {},
     follows: new Map(),
     fail: {},
@@ -375,6 +377,11 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
           const input = req.postDataJSON() || {},
             profile = () => ({ ...profiles[0], ...f.profile });
           f.writes.push({ tag, input, at: Date.now() });
+          if (opt.titleConversation && method === "POST" && (key === "feed_posts" || key === "feed_post_comments")) {
+            const record = { ...input, id: crypto.randomUUID(), created_at: new Date().toISOString() };
+            if (key === "feed_posts") f.titlePosts.unshift(record);
+            else f.titleReplies.push(record);
+          }
           if (key === "media_reactions") {
             if (method === "DELETE") {
               const k =
@@ -514,6 +521,12 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
                 !f.rx.has(x.media_type + ":" + x.tmdb_id)),
           );
           rows.push(...f.rx.values());
+          if (opt.resumeSeries) {
+            rows = rows.filter((row) => row.user_id !== me || row.media_type !== "tv" || row.reaction !== "liked");
+            rows.push(...[15, 18, 21].map((tmdb_id) => ({
+              user_id: me, tmdb_id, media_type: "tv", reaction: "liked", created_at: "2025-01-01T12:00:00Z",
+            })));
+          }
           rows = rows.filter((a) =>
             ["user_id", "reaction", "tmdb_id", "media_type"].every(
               (k) => !q.has(k) || q.get(k).includes(String(a[k])),
@@ -546,6 +559,23 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
               created_at: now,
             },
           ];
+        if (opt.resumeSeries && key === "episode_watched" && q.get("tmdb_show_id")?.includes("18"))
+          rows = [{ tmdb_show_id: 18, season_number: 2, episode_number: 1 }];
+        if (opt.titleConversation && key === "feed_posts" && q.get("select")?.includes("discussion_tmdb_id")) {
+          const review = {
+            id: uid(7), user_id: uid(2), body: 'Le gusto Horizonte y dijo: "El principio fue lo mejor."',
+            post_type: "rating", tmdb_id: 41, media_type: "tv", created_at: "2025-01-01T12:00:00Z",
+          };
+          rows = [...f.titlePosts, review].filter((row) =>
+            q.get("media_type") === "eq." + row.media_type &&
+            q.get("or")?.includes("eq." + (row.discussion_tmdb_id ?? row.tmdb_id))
+          ).map((row) => ({
+            ...row,
+            feed_post_comments: [{ count: f.titleReplies.filter((reply) => reply.post_id === row.id).length }],
+          }));
+        }
+        if (opt.titleConversation && key === "feed_post_comments")
+          rows = f.titleReplies.filter((reply) => q.get("post_id") === "eq." + reply.post_id);
         if (key.includes("replies") && !empty)
           rows = Array.from({ length: 10 }, (_, i) => ({
             id: "reply" + i,
@@ -605,6 +635,8 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
         if (opt.fastPart && s.endsWith("/watch/providers")) await wait(230);
         if (opt.detailsDelay && /^\/3\/(movie|tv)\/\d+$/.test(s))
           await wait(opt.detailsDelay);
+        if (opt.watchingDetailsFailure && s === "/3/tv/201" && !q.has("append_to_response"))
+          return json({}, 503);
 
         if (s.includes("/person/"))
           return json({
@@ -657,6 +689,12 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
             total_results: results.length * 2,
           });
         }
+        if (opt.resumeSeries && /\/tv\/(15|18|21)\/season\/2$/.test(s)) return json({
+          episodes: [
+            { season_number: 2, episode_number: 1, air_date: "2025-07-01" },
+            { season_number: 2, episode_number: 2, air_date: "2099-01-01" },
+          ],
+        });
         if (s.includes("/season/"))
           return json({
             episodes: Array.from({ length: 8 }, (_, i) => ({
@@ -681,6 +719,8 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
           });
         const m = s.match(/\/(movie|tv)\/(\d+)/);
         let obj = m ? data(+m[2], m[1]) : { results: [] };
+        if (opt.resumeSeries && m?.[1] === "tv" && [15, 18, 21].includes(+m[2]))
+          obj.seasons[1].air_date = "2025-07-01";
         if (m && opt.long) obj.title = titles[1];
         if (m && opt.short) obj.title = "El sol";
         if (m && opt.video)

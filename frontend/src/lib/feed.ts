@@ -3,14 +3,17 @@ import { trackProductEvent } from "./analytics";
 import { supabase } from "./supabase";
 import type { FeedComment, FeedEntry, MediaType } from "../types";
 
-type FeedPostRow = {
+export type FeedPostRow = {
   id: string;
   user_id: string;
   body: string;
-  post_type: "rating" | "recommendation" | "watchlist";
+  post_type: FeedEntry["type"];
   created_at: string;
   tmdb_id: number | null;
   media_type: MediaType | null;
+  discussion_tmdb_id?: number | null;
+  contains_spoilers?: boolean;
+  feed_post_comments?: { count: number }[];
   profiles:
     | {
         display_name: string;
@@ -25,11 +28,12 @@ type FeedPostRow = {
     | null;
 };
 
-type FeedCommentRow = {
+export type FeedCommentRow = {
   id: string;
   post_id: string;
   user_id: string;
   body: string;
+  contains_spoilers?: boolean;
   created_at: string;
   profiles:
     | {
@@ -45,7 +49,7 @@ type FeedCommentRow = {
     | null;
 };
 
-async function attachPublicProfiles<T extends { user_id: string; profiles: FeedPostRow["profiles"] }>(rows: T[]): Promise<T[]> {
+export async function attachPublicProfiles<T extends { user_id: string; profiles: FeedPostRow["profiles"] }>(rows: T[]): Promise<T[]> {
   if (!supabase || rows.length === 0) return rows;
   const ids = [...new Set(rows.map((row) => row.user_id))];
   const { data, error } = await supabase.from("public_profiles")
@@ -110,7 +114,7 @@ function normalizeFeedBody(body: string, type: FeedPostRow["post_type"]) {
   return body;
 }
 
-function mapFeedRow(entry: FeedPostRow): FeedEntry {
+export function mapFeedRow(entry: FeedPostRow): FeedEntry {
   const profile = extractProfile(entry.profiles);
 
   return {
@@ -123,12 +127,14 @@ function mapFeedRow(entry: FeedPostRow): FeedEntry {
     createdAtLabel: formatRelativeLabel(entry.created_at),
     createdAt: entry.created_at,
     type: entry.post_type,
-    tmdbId: entry.tmdb_id ?? undefined,
+    tmdbId: entry.discussion_tmdb_id ?? entry.tmdb_id ?? undefined,
+    containsSpoilers: entry.contains_spoilers,
+    replyCount: entry.feed_post_comments?.[0]?.count ?? 0,
     mediaType: entry.media_type ?? undefined
   };
 }
 
-function mapFeedCommentRow(entry: FeedCommentRow): FeedComment {
+export function mapFeedCommentRow(entry: FeedCommentRow): FeedComment {
   const profile = extractProfile(entry.profiles);
 
   return {
@@ -138,6 +144,7 @@ function mapFeedCommentRow(entry: FeedCommentRow): FeedComment {
     author: profile?.display_name ?? "Cineriano",
     username: profile?.username ?? undefined,
     body: entry.body,
+    containsSpoilers: entry.contains_spoilers,
     createdAtLabel: formatRelativeLabel(entry.created_at),
     createdAt: entry.created_at
   };
@@ -252,6 +259,7 @@ export async function fetchFeedPosts(): Promise<FeedEntry[]> {
   const { data, error } = await supabase
     .from("feed_posts")
     .select("id, user_id, body, post_type, created_at, tmdb_id, media_type")
+    .neq("post_type", "discussion")
     .order("created_at", { ascending: false })
     .limit(60);
 
@@ -271,6 +279,7 @@ export async function fetchFeedPostById(postId: string): Promise<FeedEntry | nul
     .from("feed_posts")
     .select("id, user_id, body, post_type, created_at, tmdb_id, media_type")
     .eq("id", postId)
+    .neq("post_type", "discussion")
     .maybeSingle();
 
   if (error) {
@@ -289,6 +298,7 @@ export async function fetchFeedPostsByUsers(userIds: string[]): Promise<FeedEntr
     .from("feed_posts")
     .select("id, user_id, body, post_type, created_at, tmdb_id, media_type")
     .in("user_id", userIds)
+    .neq("post_type", "discussion")
     .order("created_at", { ascending: false })
     .limit(60);
 
@@ -309,6 +319,7 @@ export async function fetchUserTextPosts(userId: string): Promise<FeedEntry[]> {
     .select("id, user_id, body, post_type, created_at, tmdb_id, media_type")
     .eq("user_id", userId)
     .is("tmdb_id", null)
+    .neq("post_type", "discussion")
     .order("created_at", { ascending: false });
 
   if (error) {

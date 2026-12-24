@@ -67,9 +67,17 @@ create table if not exists public.feed_posts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles(id) on delete cascade,
   tmdb_id bigint,
+  discussion_tmdb_id bigint,
   media_type text check (media_type in ('movie', 'tv')),
   body text not null,
-  post_type text not null check (post_type in ('rating', 'recommendation', 'watchlist')),
+  contains_spoilers boolean not null default false,
+  post_type text not null check (post_type in ('rating', 'recommendation', 'watchlist', 'discussion')),
+  constraint feed_posts_discussion_context_check check (
+    (post_type <> 'discussion' and discussion_tmdb_id is null)
+    or (post_type = 'discussion' and tmdb_id is null and discussion_tmdb_id is not null
+      and discussion_tmdb_id > 0 and media_type is not null
+      and body ~ '[^[:space:]]' and char_length(body) <= 2000)
+  ),
   created_at timestamptz not null default timezone('utc', now())
 );
 
@@ -123,6 +131,7 @@ create table if not exists public.feed_post_comments (
   post_id uuid not null references public.feed_posts(id) on delete cascade,
   user_id uuid not null references public.profiles(id) on delete cascade,
   body text not null,
+  contains_spoilers boolean not null default false,
   created_at timestamptz not null default timezone('utc', now())
 );
 
@@ -335,6 +344,38 @@ create policy "feed read authorized" on public.feed_posts for select to public
   using (user_id = (select auth.uid()) or post_type = 'recommendation'
     or (post_type = 'watchlist' and public.can_share_profile_section(user_id, 'watchlist'))
     or (post_type = 'rating' and public.can_share_profile_section(user_id, 'watched')));
+
+create policy "signed in users read title discussions" on public.feed_posts
+  for select to authenticated using (post_type = 'discussion' and (select auth.uid()) is not null);
+
+create index if not exists feed_posts_title_discussions_idx
+  on public.feed_posts (media_type, discussion_tmdb_id, created_at desc, id desc)
+  where post_type = 'discussion';
+create index if not exists feed_posts_title_reviews_idx
+  on public.feed_posts (media_type, tmdb_id, created_at desc, id desc)
+  where post_type = 'rating';
+create index if not exists feed_post_comments_thread_idx
+  on public.feed_post_comments (post_id, created_at, id);
+
+create or replace function public.keep_title_discussion_context()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if (old.post_type = 'discussion' or new.post_type = 'discussion')
+    and (new.post_type, new.discussion_tmdb_id, new.media_type, new.user_id)
+      is distinct from (old.post_type, old.discussion_tmdb_id, old.media_type, old.user_id)
+  then
+    raise exception 'Cannot change the context of a title discussion' using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.keep_title_discussion_context() from public, anon, authenticated;
+drop trigger if exists keep_title_discussion_context on public.feed_posts;
+create trigger keep_title_discussion_context before update on public.feed_posts
+  for each row execute function public.keep_title_discussion_context();
 
 create policy "users manage own feed posts"
   on public.feed_posts for all

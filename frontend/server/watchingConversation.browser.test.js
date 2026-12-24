@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import { visit } from "./dynamicInteractionHarness.js";
+
+const require = createRequire(import.meta.url);
+let playwright;
+try {
+  playwright = require(process.env.CINERIAN_QA_PLAYWRIGHT || "playwright");
+} catch (error) {
+  if (process.env.CINERIAN_QA_PLAYWRIGHT) throw error;
+}
+const show = (element) => element.waitFor({ state: "visible" });
+const button = (scope, name) => scope.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
+
+for (const engine of ["chromium", "webkit"]) {
+  test(`Viendo actualiza sin reiniciar y difiere sus sugerencias (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 320, 740, "recommendations", "ok", { resumeSeries: true, watchingDetailsFailure: true });
+    await show(page.locator(".discover-title:visible").first());
+    assert.equal(page.paths.has("episode_watched"), false);
+    assert.equal(page.paths.has("feed_posts"), false);
+    assert.equal(await page.evaluate(() => performance.getEntriesByType("resource")
+      .some(({ name }) => /(?:ResumeSeries|TitleConversation)-/.test(name))), false);
+    await button(page, "Viendo").click();
+    const suggestions = page.locator(".resume-series");
+    await show(suggestions.locator("summary").filter({ hasText: /· 2/ }));
+    assert.equal(await suggestions.evaluate((element) => element.open), false);
+    await suggestions.locator("summary").click();
+    assert.equal(await suggestions.getByText("La isla", { exact: true }).count(), 0);
+    assert.equal(await suggestions.getByText("1 episodio pendiente").count(), 2);
+
+    const hidden = suggestions.locator("li").filter({ hasText: "Verano" });
+    await button(hidden, "Eliminar sugerencia").click();
+    await hidden.waitFor({ state: "detached" });
+    await page.reload();
+    await show(suggestions.locator("summary").filter({ hasText: /· 1/ }));
+    await suggestions.locator("summary").click();
+    assert.equal(await hidden.count(), 0);
+
+    const candidate = suggestions.locator("li").filter({ hasText: "Otro día" });
+    await button(candidate, "Agregar a Viendo").click();
+    await show(page.locator(".profile-watching-card").filter({ hasText: "Otro día" }));
+    await candidate.waitFor({ state: "detached" });
+    assert.equal(page.qa.profile.current_watching.find((entry) => entry.tmdbId === 21).title, "Otro día");
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  });
+
+  test(`un alta confirmada sigue visible aunque falle el detalle de TMDB (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 390, 844, "watching", "ok", { watchingDetailsFailure: true });
+    await button(page, "Agregar serie").click();
+    await page.getByPlaceholder(/Buscá una serie/).fill("NuevaQA");
+    await show(page.getByAltText("Resultado NuevaQA"));
+    await button(page, "Agregar").click();
+    const card = page.locator(".profile-watching-card").filter({ hasText: "Resultado NuevaQA" });
+    await show(card);
+    await show(page.locator(".profile-watching-card").filter({ hasText: "Horizonte" }));
+    assert.equal(page.qa.profile.current_watching.find((entry) => entry.tmdbId === 201).title, "Resultado NuevaQA");
+  });
+
+  test(`alta desde una ficha abierta por búsqueda actualiza Viendo en la misma sesión (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 390, 844, "watching");
+    await page.getByRole("button", { name: /Abrir búsqueda global/ }).filter({ visible: true }).first().click();
+    await page.getByPlaceholder(/Películas, series/).filter({ visible: true }).first().fill("NuevaQA");
+    await button(page, "Ver detalles de Resultado NuevaQA").click();
+    const detail = page.locator(".media-modal__panel:visible").last();
+    await button(detail, "Agregar a Viendo").click();
+    await show(detail.getByText("En tu lista Viendo", { exact: true }));
+    await detail.getByRole("button", { name: /Cerrar|Volver/ }).filter({ visible: true }).first().click();
+    await button(page, "Viendo").click();
+    await show(page.locator(".profile-watching-card").filter({ hasText: "Otro día" }));
+    assert.ok(page.qa.profile.current_watching.some((entry) => entry.tmdbId === 201));
+  });
+
+  test(`la ficha abre hilos solo bajo demanda y oculta spoilers (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 390, 844, "watching", "ok", { titleConversation: true });
+    await button(page, "Horizonte").click();
+    const conversation = page.getByRole("region", { name: "Conversación" });
+    const review = conversation.getByRole("article").filter({ hasText: "El principio fue lo mejor." });
+    await show(review);
+    assert.equal(page.paths.has("feed_post_comments"), false);
+
+    await button(conversation, "Iniciar una charla").click();
+    const topic = conversation.getByRole("textbox", { name: /Qué querés conversar/ });
+    await topic.fill("Este final tiene un secreto.");
+    await conversation.getByLabel("Contiene spoilers", { exact: true }).check();
+    page.qa.fail["POST feed_posts"] = 500;
+    await button(conversation, "Publicar charla").click();
+    await show(conversation.getByRole("alert"));
+    assert.equal(await topic.inputValue(), "Este final tiene un secreto.");
+    delete page.qa.fail["POST feed_posts"];
+    await button(conversation, "Publicar charla").click();
+    await show(conversation.getByText("Charla publicada."));
+    const thread = conversation.getByRole("article").filter({ hasText: /Charla ·/ });
+    await show(thread);
+    assert.equal(await thread.getByText("Este final tiene un secreto.").count(), 0);
+    await button(thread, "Contiene spoilers · Mostrar").click();
+    await show(thread.getByText("Este final tiene un secreto."));
+
+    await button(review, "Responder").click();
+    await review.getByRole("textbox", { name: /Respuesta a/ }).fill("Yo lo interpreté distinto.");
+    await review.getByLabel("Contiene spoilers", { exact: true }).check();
+    await button(review, "Publicar respuesta").click();
+    await show(review.getByText("Respuesta publicada."));
+    assert.equal(await review.getByText("Yo lo interpreté distinto.").count(), 0);
+    await button(review, "Contiene spoilers · Mostrar").click();
+    await show(review.getByText("Yo lo interpreté distinto."));
+    await button(review, "Ocultar respuestas").click();
+    await show(button(review, "Ver 1 respuesta"));
+
+    const writes = page.qa.writes.filter(({ tag }) => tag === "POST feed_posts" || tag === "POST feed_post_comments");
+    assert.deepEqual(writes.map(({ tag, input }) => [tag, input.contains_spoilers]), [
+      ["POST feed_posts", true], ["POST feed_post_comments", true],
+    ]);
+    assert.equal(page.qa.writes.some(({ tag }) => tag === "POST feed_post_comment_notifications"), false);
+  });
+}

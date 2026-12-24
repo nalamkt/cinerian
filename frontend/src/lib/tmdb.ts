@@ -1585,11 +1585,46 @@ async function fetchWatchOptionsFor(
  * reaccion, y el ranking escanea decenas de series buscando miniseries. Sin
  * cache, cada una de esas pasadas es una tanda nueva de pedidos.
  *
- * Guarda tambien los null (un id que TMDB no resuelve no se vuelve a pedir) y
- * guarda la PROMESA, no el resultado, para que N llamadas simultaneas al mismo
+ * Guarda la PROMESA, no el resultado, para que N llamadas simultaneas al mismo
  * titulo compartan un solo pedido en vez de dispararlo N veces.
  */
 const titleCache = new Map<string, Promise<DiscoveryItem | null>>();
+
+const seriesPayloadCache = new Map<number, {
+  expiresAt: number;
+  promise: Promise<Record<string, unknown> | null>;
+}>();
+
+function getSeriesTrackingPayload(id: number) {
+  const now = Date.now();
+  const cached = seriesPayloadCache.get(id);
+  if (cached && cached.expiresAt > now) return cached.promise;
+  const url = new URL(`${baseUrl}/tv/${id}`);
+  url.searchParams.set("api_key", apiKey);
+  url.searchParams.set("language", "es-MX");
+  const promise = fetch(url).then(async (response) =>
+    response.ok ? await response.json() as Record<string, unknown> : null
+  );
+  seriesPayloadCache.set(id, { expiresAt: now + 5 * 60_000, promise });
+  if (seriesPayloadCache.size > 100) {
+    for (const [key, entry] of seriesPayloadCache) {
+      if (entry.expiresAt <= now) seriesPayloadCache.delete(key);
+    }
+    const oldest = seriesPayloadCache.keys().next().value;
+    if (seriesPayloadCache.size > 100 && oldest !== undefined) seriesPayloadCache.delete(oldest);
+  }
+  const clear = () => {
+    if (seriesPayloadCache.get(id)?.promise === promise) seriesPayloadCache.delete(id);
+  };
+  void promise.then((result) => { if (!result) clear(); }, clear);
+  return promise;
+}
+
+export async function getSeriesTrackingSeasons(id: number): Promise<SeasonSummary[]> {
+  if (!apiKey) return [];
+  const payload = await getSeriesTrackingPayload(id);
+  return payload ? parseSeasons(payload) : [];
+}
 
 export async function getTitleById(tmdbId: number, mediaType: MediaType): Promise<DiscoveryItem | null> {
   if (!apiKey) {
@@ -1603,6 +1638,10 @@ export async function getTitleById(tmdbId: number, mediaType: MediaType): Promis
   }
 
   const pending = (async () => {
+    if (mediaType === "tv") {
+      const payload = await getSeriesTrackingPayload(tmdbId);
+      return payload ? normalizeItem({ ...payload, media_type: mediaType }) : null;
+    }
     const url = new URL(`${baseUrl}/${mediaType}/${tmdbId}`);
     url.searchParams.set("api_key", apiKey);
     url.searchParams.set("language", "es-MX");
@@ -1619,7 +1658,9 @@ export async function getTitleById(tmdbId: number, mediaType: MediaType): Promis
   titleCache.set(cacheKey, pending);
 
   try {
-    return await pending;
+    const item = await pending;
+    if (!item) titleCache.delete(cacheKey);
+    return item;
   } catch (error) {
     // Un error de red no debe quedar cacheado: el proximo intento reintenta.
     titleCache.delete(cacheKey);
@@ -2068,16 +2109,8 @@ export async function getSeriesAiringInfo(tmdbId: number): Promise<SeriesAiringI
     return null;
   }
 
-  const detailUrl = new URL(`${baseUrl}/tv/${tmdbId}`);
-  detailUrl.searchParams.set("api_key", apiKey);
-  detailUrl.searchParams.set("language", "es-MX");
-
-  const response = await fetch(detailUrl.toString());
-  if (!response.ok) {
-    return null;
-  }
-
-  const payload = (await response.json()) as Record<string, unknown>;
+  const payload = await getSeriesTrackingPayload(tmdbId);
+  if (!payload) return null;
   const nextEpisode =
     typeof payload.next_episode_to_air === "object" && payload.next_episode_to_air !== null
       ? (payload.next_episode_to_air as Record<string, unknown>)

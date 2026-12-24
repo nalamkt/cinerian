@@ -1,0 +1,306 @@
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  countTitleReviews,
+  createTitleDiscussion,
+  createTitleReply,
+  fetchTitleConversation,
+  fetchTitleReplies,
+  TITLE_MESSAGE_LIMIT
+} from "../lib/titleConversation";
+import { deleteFeedComment, deleteFeedPost } from "../lib/feed";
+import { parseFeedReview } from "../lib/reviews";
+import type { FeedComment, FeedEntry, MediaType } from "../types";
+import { getRatedReactionLabel, RatedReactionIcon } from "./RatedReactionIcon";
+import "./TitleConversation.css";
+
+type Title = { id: number; mediaType: MediaType };
+type Message = { body: string; containsSpoilers: boolean };
+
+function useTitleConversation({ id, mediaType }: Title, userId: string | undefined, reviewRevision: number) {
+  const [refresh, setRefresh] = useState(0);
+  const [paging, setPaging] = useState({ reviewRevision, page: 0 });
+  const page = paging.reviewRevision === reviewRevision ? paging.page : 0;
+  const [result, setResult] = useState({ posts: [] as FeedEntry[], hasMore: false, enabled: false });
+  const [isLoading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setFailed(false);
+    void fetchTitleConversation({ id, mediaType }, page).then((next) => {
+      if (!active) return;
+      setResult((previous) => ({
+        ...next,
+        posts: page === 0 ? next.posts : [...new Map([...previous.posts, ...next.posts].map((post) => [post.id, post])).values()]
+      }));
+    }).catch(() => {
+      if (active) setFailed(true);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [id, mediaType, userId, page, refresh, reviewRevision]);
+
+  return {
+    ...result, isLoading, failed,
+    reload: () => { setPaging({ reviewRevision, page: 0 }); setRefresh((value) => value + 1); },
+    retry: () => setRefresh((value) => value + 1),
+    loadMore: () => setPaging({ reviewRevision, page: page + 1 })
+  };
+}
+
+function SpoilerText({ body, containsSpoilers }: { body: string; containsSpoilers?: boolean }) {
+  const [revealed, setRevealed] = useState(false);
+  const id = useId();
+  if (!containsSpoilers) return <p>{body}</p>;
+  return (
+    <div className="title-conversation__spoiler">
+      <button type="button" className="media-linklike" aria-expanded={revealed} aria-controls={id} onClick={() => setRevealed(!revealed)}>
+        {revealed ? "Ocultar spoiler" : "Contiene spoilers · Mostrar"}
+      </button>
+      <div id={id} hidden={!revealed}>{revealed ? <p>{body}</p> : null}</div>
+    </div>
+  );
+}
+
+function Composer({ label, action, onSend, onCancel }: {
+  label: string;
+  action: string;
+  onSend: (input: Message) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [body, setBody] = useState("");
+  const [containsSpoilers, setContainsSpoilers] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const busy = useRef(false);
+  const id = useId();
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!body.trim() || busy.current) return;
+    busy.current = true;
+    setPending(true);
+    setFailed(false);
+    try {
+      await onSend({ body, containsSpoilers });
+    } catch {
+      setFailed(true);
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+
+  return (
+    <form className="title-conversation__form" onSubmit={(event) => void submit(event)}>
+      <label htmlFor={id}>{label}</label>
+      <textarea id={id} rows={3} maxLength={TITLE_MESSAGE_LIMIT} required disabled={pending} value={body} onChange={(event) => setBody(event.target.value)} />
+      <label className="title-conversation__checkbox">
+        <input type="checkbox" checked={containsSpoilers} disabled={pending} onChange={(event) => setContainsSpoilers(event.target.checked)} />
+        Contiene spoilers
+      </label>
+      <div className="title-conversation__actions">
+        <button type="submit" className="profile-follow-button" disabled={pending || !body.trim()}>{pending ? "Publicando…" : action}</button>
+        <button type="button" className="profile-share-button" disabled={pending} onClick={onCancel}>Cancelar</button>
+      </div>
+      {failed ? <p role="alert">No pudimos confirmar la publicación. Tu borrador sigue acá.</p> : null}
+    </form>
+  );
+}
+
+function ConversationThread({ post, userId, enabled, onRemoved }: {
+  post: FeedEntry;
+  userId?: string;
+  enabled: boolean;
+  onRemoved: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [replying, setReplying] = useState(false);
+  const [replies, setReplies] = useState<FeedComment[] | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [message, setMessage] = useState("");
+  const [removing, setRemoving] = useState(false);
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
+  const replyButton = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const review = post.type === "rating" ? parseFeedReview(post.body) : null;
+  const count = replies?.length ?? post.replyCount ?? 0;
+
+  useEffect(() => {
+    if (!expanded || !enabled || !userId) return;
+    let active = true;
+    setFailed(false);
+    void fetchTitleReplies(post.id).then((result) => {
+      if (active) setReplies(result);
+    }).catch(() => {
+      if (active) setFailed(true);
+    });
+    return () => { active = false; };
+  }, [enabled, expanded, post.id, revision, userId]);
+
+  function closeReply() {
+    setReplying(false);
+    replyButton.current?.focus();
+  }
+
+  async function remove(commentId?: string) {
+    if (!userId || removing) return;
+    setRemoving(true);
+    setMessage("");
+    try {
+      if (commentId) {
+        await deleteFeedComment({ commentId, userId });
+        setReplies((previous) => previous?.filter((reply) => reply.id !== commentId) ?? null);
+      } else {
+        await deleteFeedPost({ postId: post.id, userId });
+        onRemoved();
+      }
+    } catch {
+      setMessage("No pudimos eliminar la publicación.");
+    } finally {
+      setRemoving(false);
+    }
+  }
+
+  return (
+    <article className="media-modal__review-card">
+      <header className="media-modal__review-header">
+        <div className="media-modal__review-avatar" aria-hidden="true">
+          {post.avatarUrl ? <img src={post.avatarUrl} alt="" loading="lazy" /> : <span>{post.author.trim().charAt(0).toUpperCase() || "C"}</span>}
+        </div>
+        <div className="media-modal__review-heading">
+          <strong>{post.author}</strong>
+          <span className="media-modal__review-meta">{review ? "Reseña" : "Charla"} · {post.createdAtLabel}</span>
+        </div>
+        {review ? (
+          <span className="media-modal__review-reaction-icon" title={getRatedReactionLabel(review.reaction)}>
+            <RatedReactionIcon reaction={review.reaction} />
+            <span className="sr-only">{getRatedReactionLabel(review.reaction)}</span>
+          </span>
+        ) : null}
+      </header>
+      <SpoilerText body={review?.quote ?? post.body} containsSpoilers={post.containsSpoilers} />
+      {enabled && userId ? (
+        <div className="title-conversation__actions">
+          <button ref={replyButton} type="button" className="media-linklike" onClick={() => { setExpanded(true); setReplying(true); }}>Responder</button>
+          {count || expanded ? (
+            <button type="button" className="media-linklike" aria-expanded={expanded} aria-controls={id}
+              onClick={() => { setExpanded(!expanded); if (expanded) setReplying(false); }}>
+              {expanded ? "Ocultar respuestas" : count === 1 ? "Ver 1 respuesta" : `Ver ${count} respuestas`}
+            </button>
+          ) : null}
+          {post.type === "discussion" && post.userId === userId && !confirmRemoval ? (
+            <button type="button" className="media-linklike" onClick={() => setConfirmRemoval(true)}>Eliminar charla</button>
+          ) : null}
+        </div>
+      ) : null}
+      {confirmRemoval ? (
+        <div>
+          <p>Al eliminar la charla también se borran sus respuestas.</p>
+          <div className="title-conversation__actions">
+            <button type="button" className="profile-share-button" disabled={removing} onClick={() => void remove()}>Confirmar eliminación</button>
+            <button type="button" className="media-linklike" disabled={removing} onClick={() => setConfirmRemoval(false)}>Cancelar</button>
+          </div>
+        </div>
+      ) : null}
+      <div id={id} hidden={!expanded}>
+        {expanded ? (
+          <>
+            {replies?.length ? <ul className="title-conversation__replies">{replies.map((reply) => (
+              <li key={reply.id}>
+                <strong>{reply.author}</strong> <span className="media-modal__review-meta">{reply.createdAtLabel}</span>
+                <SpoilerText body={reply.body} containsSpoilers={reply.containsSpoilers} />
+                {reply.userId === userId ? (
+                  <button type="button" className="media-linklike" disabled={removing} onClick={() => void remove(reply.id)}>Eliminar respuesta</button>
+                ) : null}
+              </li>
+            ))}</ul> : null}
+            {failed ? <p role="status">No pudimos cargar las respuestas. <button type="button" className="media-linklike" onClick={() => setRevision((value) => value + 1)}>Reintentar</button></p>
+              : replies === null && count > 0 ? <p role="status">Cargando respuestas…</p> : null}
+            {replying && userId ? (
+              <Composer label={`Respuesta a ${post.author}`} action="Publicar respuesta" onCancel={closeReply}
+                onSend={async (input) => {
+                  await createTitleReply({ ...input, postId: post.id, userId });
+                  closeReply();
+                  setRevision((value) => value + 1);
+                  setMessage("Respuesta publicada.");
+                }}
+              />
+            ) : null}
+          </>
+        ) : null}
+      </div>
+      {message ? <p role="status">{message}</p> : null}
+    </article>
+  );
+}
+
+export function TitleConversation({ item, userId, reviewRevision, onReviewCount }: {
+  item: Title;
+  userId?: string;
+  reviewRevision: number;
+  onReviewCount: (count: number | null) => void;
+}) {
+  const state = useTitleConversation(item, userId, reviewRevision);
+  const { id, mediaType } = item;
+  const [composing, setComposing] = useState(false);
+  const [message, setMessage] = useState("");
+  const [removed, setRemoved] = useState<string[]>([]);
+  const startButton = useRef<HTMLButtonElement>(null);
+  const heading = useId();
+  const posts = state.posts.filter((post) => !removed.includes(post.id) && (userId || post.type === "rating"));
+
+  useEffect(() => {
+    let active = true;
+    void countTitleReviews({ id, mediaType }).then((count) => {
+      if (active) onReviewCount(count);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [id, mediaType, userId, reviewRevision, onReviewCount]);
+
+  function closeComposer() {
+    setComposing(false);
+    startButton.current?.focus();
+  }
+
+  if (!userId && !posts.length) return null;
+  return (
+    <section className="media-modal__section title-conversation" aria-labelledby={heading}>
+      <h3 className="section-eyebrow" id={heading}>{userId ? "Conversación" : "Reseñas de cinerianos"}</h3>
+      {userId && state.enabled ? (
+        <div>
+          <button ref={startButton} type="button" className="profile-follow-button" aria-expanded={composing}
+            onClick={() => setComposing(!composing)}>Iniciar una charla</button>
+        </div>
+      ) : null}
+      {composing && userId && state.enabled ? (
+        <Composer label="¿Qué querés conversar sobre este título?" action="Publicar charla" onCancel={closeComposer}
+          onSend={async (input) => {
+            await createTitleDiscussion({ ...input, item, userId });
+            closeComposer();
+            state.reload();
+            setMessage("Charla publicada.");
+          }}
+        />
+      ) : null}
+      {message ? <p role="status">{message}</p> : null}
+      {state.failed ? <p role="status">No pudimos cargar la conversación. <button type="button" className="media-linklike" onClick={state.retry}>Reintentar</button></p>
+        : state.isLoading ? <p role="status">Cargando conversación…</p>
+          : !state.enabled && userId ? <p>Las charlas aún no están disponibles.</p>
+            : !posts.length ? <p>Todavía no hay charlas ni reseñas sobre este título.</p> : null}
+      <div className="media-modal__reviews">
+        {posts.map((post) => (
+          <ConversationThread key={post.id} post={post} userId={userId} enabled={state.enabled}
+            onRemoved={() => { setRemoved((previous) => [...previous, post.id]); state.reload(); }}
+          />
+        ))}
+      </div>
+      {state.hasMore && !state.failed ? (
+        <button type="button" className="profile-share-button" disabled={state.isLoading} onClick={state.loadMore}>Ver más publicaciones</button>
+      ) : null}
+    </section>
+  );
+}

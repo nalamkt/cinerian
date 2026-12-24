@@ -190,7 +190,9 @@ export type FeedEntry = {
   body: string;
   createdAtLabel: string;
   createdAt?: string;
-  type: "rating" | "recommendation" | "watchlist";
+  type: "rating" | "recommendation" | "watchlist" | "discussion";
+  containsSpoilers?: boolean;
+  replyCount?: number;
   tmdbId?: number;
   mediaType?: MediaType;
 };
@@ -202,6 +204,7 @@ export type FeedComment = {
   author: string;
   username?: string;
   body: string;
+  containsSpoilers?: boolean;
   createdAtLabel: string;
   createdAt?: string;
 };

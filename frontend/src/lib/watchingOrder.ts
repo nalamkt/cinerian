@@ -4,7 +4,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const RECENT_EPISODE_DAYS = 21;
 const UPCOMING_EPISODE_DAYS = 21;
 
-function dayNumber(value: string | null): number | null {
+export function dayNumber(value: string | null): number | null {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const timestamp = Date.parse(`${value}T00:00:00Z`);
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value

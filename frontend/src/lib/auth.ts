@@ -14,6 +14,7 @@ export type CurrentWatchingEntry = {
   tmdbId: number;
   mediaType: "tv";
   addedAt: string;
+  title?: string;
 };
 
 export type ProfileVisibilitySettings = {
@@ -69,7 +70,7 @@ type ProfileRow = {
       }>
     | null;
   current_watching:
-    | Array<{ tmdbId?: number | string; mediaType?: "tv" | string; addedAt?: string | null }>
+    | Array<{ tmdbId?: number | string; mediaType?: "tv" | string; addedAt?: string | null; title?: string }>
     | null;
   visibility_settings:
     | Partial<ProfileVisibilitySettings>
@@ -183,6 +184,7 @@ function normalizeProfileRow(row: ProfileRow): Profile {
           .map((entry) => ({
             tmdbId: Number(entry.tmdbId),
             mediaType: "tv" as const,
+            ...(typeof entry.title === "string" && entry.title.trim() ? { title: entry.title.trim() } : {}),
             addedAt:
               typeof entry.addedAt === "string" && entry.addedAt.trim().length
                 ? entry.addedAt

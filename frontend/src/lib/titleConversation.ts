@@ -1,0 +1,98 @@
+import type { MediaType } from "../types";
+import { attachPublicProfiles, mapFeedCommentRow, mapFeedRow, type FeedCommentRow, type FeedPostRow } from "./feed";
+import { parseFeedReview } from "./reviews";
+import { supabase } from "./supabase";
+
+const TITLE_POST_COLUMNS = "id, user_id, body, post_type, created_at, tmdb_id, media_type";
+const TITLE_PAGE_SIZE = 15;
+
+export async function countTitleReviews(item: { id: number; mediaType: MediaType }) {
+  if (!supabase) return null;
+  const { count, error } = await supabase.from("feed_posts").select("id", { count: "exact", head: true })
+    .eq("media_type", item.mediaType).eq("tmdb_id", item.id).eq("post_type", "rating")
+    .ilike("body", '% y dijo: "%');
+  return error ? null : count;
+}
+
+export async function fetchTitleConversation(item: { id: number; mediaType: MediaType }, page = 0) {
+  const client = supabase;
+  if (!Number.isSafeInteger(item.id) || item.id <= 0 || !client) {
+    return { posts: [], hasMore: false, enabled: false };
+  }
+  const range = [page * TITLE_PAGE_SIZE, (page + 1) * TITLE_PAGE_SIZE] as const;
+  const { data, error } = await client.from("feed_posts")
+    .select(`${TITLE_POST_COLUMNS}, discussion_tmdb_id, contains_spoilers, feed_post_comments(count)`)
+    .eq("media_type", item.mediaType)
+    .or(`and(post_type.eq.rating,tmdb_id.eq.${item.id},body.ilike.* y dijo:*),and(post_type.eq.discussion,discussion_tmdb_id.eq.${item.id})`)
+    .order("created_at", { ascending: false }).order("id", { ascending: false })
+    .range(...range);
+
+  let rows: FeedPostRow[];
+  if (error?.code === "42703") {
+    // A frontend deployed before the SQL can still show the original reviews.
+    const legacy = await client.from("feed_posts").select(TITLE_POST_COLUMNS)
+      .eq("media_type", item.mediaType).eq("tmdb_id", item.id).eq("post_type", "rating")
+      .ilike("body", "% y dijo:%")
+      .order("created_at", { ascending: false }).order("id", { ascending: false }).range(...range);
+    if (legacy.error) throw legacy.error;
+    rows = (legacy.data ?? []) as FeedPostRow[];
+  } else {
+    if (error) throw error;
+    rows = (data ?? []) as FeedPostRow[];
+  }
+  const entries = rows.slice(0, TITLE_PAGE_SIZE).filter((row) =>
+    row.post_type === "discussion" || parseFeedReview(row.body)
+  );
+  return {
+    posts: (await attachPublicProfiles(entries)).map(mapFeedRow),
+    hasMore: rows.length > TITLE_PAGE_SIZE,
+    enabled: !error
+  };
+}
+
+export async function fetchTitleReplies(postId: string) {
+  const client = supabase;
+  if (!client) return [];
+  const rows: FeedCommentRow[] = [];
+  const pageSize = 100;
+  for (let start = 0; ; start += pageSize) {
+    const { data, error } = await client.from("feed_post_comments")
+      .select("id, post_id, user_id, body, created_at, contains_spoilers")
+      .eq("post_id", postId)
+      .order("created_at").order("id").range(start, start + pageSize - 1);
+    if (error) throw error;
+    rows.push(...(data as FeedCommentRow[] ?? []));
+    if (!data || data.length < pageSize) break;
+  }
+  return (await attachPublicProfiles(rows)).map(mapFeedCommentRow);
+}
+
+export const TITLE_MESSAGE_LIMIT = 2000;
+
+type TitleMessage = { userId: string; body: string; containsSpoilers: boolean };
+
+function titleMessage(input: TitleMessage) {
+  const body = input.body.trim();
+  if (!body || body.length > TITLE_MESSAGE_LIMIT) throw new Error("La publicación está vacía o es demasiado larga.");
+  return { user_id: input.userId, body, contains_spoilers: input.containsSpoilers };
+}
+
+export async function createTitleDiscussion(input: TitleMessage & { item: { id: number; mediaType: MediaType } }) {
+  if (!supabase) throw new Error("No se pudo conectar.");
+  const { error } = await supabase.from("feed_posts").insert({
+    ...titleMessage(input),
+    post_type: "discussion",
+    discussion_tmdb_id: input.item.id,
+    media_type: input.item.mediaType
+  });
+  if (error) throw error;
+}
+
+export async function createTitleReply(input: TitleMessage & { postId: string }) {
+  if (!supabase) throw new Error("No se pudo conectar.");
+  const { error } = await supabase.from("feed_post_comments").insert({
+    ...titleMessage(input), post_id: input.postId
+  });
+  // No legacy feed or inbox notification: neither surface should preview spoilers.
+  if (error) throw error;
+}

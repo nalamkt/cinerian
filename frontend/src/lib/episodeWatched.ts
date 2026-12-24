@@ -3,8 +3,10 @@
 // para que la UI pueda leerlo sincronamente. Los cambios optimisticos
 // disparan un evento para que los componentes suscritos se refresquen.
 import { supabase } from "./supabase";
+import type { MarkedEpisode } from "./resumeSeries";
 
 const EVENT_NAME = "cinerian:episodes-updated";
+const CONFIRMED_EVENT = "cinerian:episodes-confirmed";
 const LEGACY_STORAGE_KEY = "cinerian:episodes-watched";
 
 type ShowKey = `${string}:${number}`;
@@ -132,6 +134,44 @@ export function getWatchedEpisodes(userId: string | null, showId: number): Set<s
   return cache.get(shk(userId, showId)) ?? new Set();
 }
 
+export async function readEpisodeProgress(userId: string, showIds: number[], signal: AbortSignal) {
+  const result = new Map<number, MarkedEpisode[]>();
+  if (!supabase || !showIds.length || signal.aborted) return result;
+  const pageSize = 500;
+  for (let chunk = 0; chunk < showIds.length && !signal.aborted; chunk += 50) {
+    for (let start = 0; !signal.aborted; start += pageSize) {
+      const { data, error } = await supabase.from("episode_watched")
+        .select("tmdb_show_id, season_number, episode_number")
+        .eq("user_id", userId)
+        .in("tmdb_show_id", showIds.slice(chunk, chunk + 50))
+        .order("tmdb_show_id").order("season_number").order("episode_number")
+        .range(start, start + pageSize - 1)
+        .abortSignal(signal);
+      if (error) throw error;
+      for (const row of data ?? []) {
+        const id = Number(row.tmdb_show_id);
+        const episodes = result.get(id) ?? [];
+        episodes.push({ seasonNumber: Number(row.season_number), episodeNumber: Number(row.episode_number) });
+        result.set(id, episodes);
+      }
+      if (!data || data.length < pageSize) break;
+    }
+  }
+  return result;
+}
+
+function notifyConfirmed(userId: string) {
+  window.dispatchEvent(new CustomEvent(CONFIRMED_EVENT, { detail: userId }));
+}
+
+export function subscribeToConfirmedEpisodeProgress(userId: string, callback: () => void) {
+  const listener = (event: Event) => {
+    if ((event as CustomEvent<string>).detail === userId) callback();
+  };
+  window.addEventListener(CONFIRMED_EVENT, listener);
+  return () => window.removeEventListener(CONFIRMED_EVENT, listener);
+}
+
 export function isEpisodeWatched(
   userId: string | null,
   showId: number,
@@ -205,7 +245,7 @@ export async function setEpisodeWatched(
       updateCache(userId, showId, (set) =>
         set.delete(episodeKey(showId, seasonNumber, episodeNumber))
       );
-    }
+    } else notifyConfirmed(userId);
     return;
   }
 
@@ -221,7 +261,7 @@ export async function setEpisodeWatched(
     updateCache(userId, showId, (set) =>
       set.add(episodeKey(showId, seasonNumber, episodeNumber))
     );
-  }
+  } else notifyConfirmed(userId);
 }
 
 export async function setSeasonWatched(
@@ -257,7 +297,7 @@ export async function setSeasonWatched(
     if (error) {
       cache.set(shk(userId, showId), previous);
       notifyChange();
-    }
+    } else notifyConfirmed(userId);
     return;
   }
 
@@ -272,7 +312,7 @@ export async function setSeasonWatched(
   if (error) {
     cache.set(shk(userId, showId), previous);
     notifyChange();
-  }
+  } else notifyConfirmed(userId);
 }
 
 export function subscribeToWatchedEpisodes(callback: () => void) {

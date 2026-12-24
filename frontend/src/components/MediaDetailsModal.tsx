@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { EpisodeDetailsModal } from "./EpisodeDetailsModal";
 import { SeasonsSection } from "./SeasonsSection";
 import { SendRecommendationModal } from "./SendRecommendationModal";
@@ -8,7 +8,7 @@ import { WatchReviewModal } from "./WatchReviewModal";
 import { getRatedReactionLabel, RatedReactionIcon } from "./RatedReactionIcon";
 import { fetchProfileSummaries, changeCurrentWatching, type Profile, type ProfileSummary } from "../lib/auth";
 import { ModalBackdrop } from "./ModalBackdrop";
-import { createFeedPost, fetchFeedPosts, removeFeedEvent } from "../lib/feed";
+import { createFeedPost, removeFeedEvent } from "../lib/feed";
 import { fetchFollowingUserIds } from "../lib/follows";
 import { getProviderSearchUrl } from "../lib/providerLinks";
 import { fetchSavedTitleSuggestions } from "../lib/personalizedTitles";
@@ -28,7 +28,7 @@ import {
 import { buildWatchedPostBody } from "../lib/reviews";
 import { buildSharedMediaUrl, shareMediaLink } from "../lib/share";
 import { getSeasonCast, getTitleById, getTitleDetails } from "../lib/tmdb";
-import type { EpisodeReference, FeedEntry, MediaDetails, DiscoveryItem, TalentSearchItem } from "../types";
+import type { EpisodeReference, MediaDetails, DiscoveryItem, TalentSearchItem } from "../types";
 
 export type MediaReference = Pick<DiscoveryItem, "id" | "mediaType" | "title">;
 
@@ -39,6 +39,7 @@ type MediaDetailsContextValue = {
 };
 
 const MediaDetailsContext = createContext<MediaDetailsContextValue | null>(null);
+const TitleConversation = lazy(() => import("./TitleConversation").then(({ TitleConversation }) => ({ default: TitleConversation })));
 
 // Actores con muchos personajes (tipico en animacion) mandan strings enormes
 // tipo "Bart / Lisa / Maggie (voice)". En la card mostramos solo el primero y
@@ -54,26 +55,6 @@ function formatCharacterForCard(character: string): string {
   }
   const [first, ...rest] = parts;
   return `${first} · +${rest.length}`;
-}
-
-function parseFeedReview(body: string) {
-  const match =
-    body.match(/^(Le encanto|Le gusto|No le gusto) .+?(?:, le dio| y le dio) \d\/5 y dijo: "([\s\S]+)"\.?$/) ??
-    body.match(/^(Le encanto|Le gusto|No le gusto) .+? y dijo: "([\s\S]+)"\.?$/);
-  if (!match?.[2].trim()) {
-    return null;
-  }
-
-  const reactionBySentiment: Record<string, RatedReaction> = {
-    "Le encanto": "superliked",
-    "Le gusto": "liked",
-    "No le gusto": "disliked"
-  };
-
-  return {
-    reaction: reactionBySentiment[match[1]],
-    quote: match[2].trim()
-  };
 }
 
 type CircleReaction = ProfileSummary & { reaction: RatedReaction };
@@ -320,29 +301,10 @@ function useTitleSocialSummary(item: MediaReference | null, userId?: string) {
   return summary;
 }
 
-function filterMediaReviews(posts: FeedEntry[], item: MediaReference) {
-  return posts
-    .filter((post) => post.type === "rating")
-    .filter((post) => post.tmdbId === item.id && post.mediaType === item.mediaType)
-    .filter((post) => Boolean(parseFeedReview(post.body)))
-    .slice(0, 4);
-}
-
 function useMediaDetailsData(item: MediaReference | null) {
   const [details, setDetails] = useState<MediaDetails | null>(null);
-  const [feedPosts, setFeedPosts] = useState<FeedEntry[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [hasFailed, setHasFailed] = useState(false);
-
-  const refreshFeedPosts = useCallback(async () => {
-    if (!item) return;
-    try {
-      const posts = await fetchFeedPosts();
-      setFeedPosts(filterMediaReviews(posts, item));
-    } catch {
-      // Preservamos los posts existentes si falla el refresco.
-    }
-  }, [item]);
 
   useEffect(() => {
     if (!item) {
@@ -355,7 +317,6 @@ function useMediaDetailsData(item: MediaReference | null) {
     async function load() {
       setIsLoading(true);
       setHasFailed(false);
-      setFeedPosts([]);
 
       try {
         let resolvedDetails = await getTitleDetails(currentItem.id, currentItem.mediaType).catch(() => null);
@@ -402,16 +363,6 @@ function useMediaDetailsData(item: MediaReference | null) {
         }
       }
 
-      void fetchFeedPosts()
-        .then((posts) => {
-          if (!isMounted) return;
-          setFeedPosts(filterMediaReviews(posts, currentItem));
-        })
-        .catch(() => {
-          if (isMounted) {
-            setFeedPosts([]);
-          }
-        });
     }
 
     void load();
@@ -421,13 +372,13 @@ function useMediaDetailsData(item: MediaReference | null) {
     };
   }, [item]);
 
-  return { details, feedPosts, isLoading, hasFailed, refreshFeedPosts };
+  return { details, isLoading, hasFailed };
 }
 
 type MediaDetailsSheetProps = {
   item: MediaReference | null;
   details: MediaDetails | null;
-  feedPosts: FeedEntry[];
+  reviewRevision?: number;
   socialSummary?: TitleSocialSummary | null;
   isLoading: boolean;
   hasFailed?: boolean;
@@ -463,7 +414,7 @@ type MediaDetailsSheetProps = {
 export function MediaDetailsSheet({
   item,
   details,
-  feedPosts,
+  reviewRevision = 0,
   socialSummary = null,
   isLoading,
   hasFailed = false,
@@ -495,6 +446,7 @@ export function MediaDetailsSheet({
   onOpenUserProfile,
   userId
 }: MediaDetailsSheetProps) {
+  const [reviewCount, setReviewCount] = useState<number | null>(null);
   // En series, el reparto se consulta por temporada para no cargar el historial completo.
   const crewList = useMemo(() => {
     if (!details) {
@@ -714,7 +666,7 @@ export function MediaDetailsSheet({
                     <span>TMDB</span>
                   </div>
                   <div className="media-modal__score-card">
-                    <strong>{feedPosts.length}</strong>
+                    <strong>{reviewCount ?? "—"}</strong>
                     <span>Reseñas cinerianas</span>
                   </div>
                 </div>
@@ -897,44 +849,10 @@ export function MediaDetailsSheet({
             </section>
           ) : null}
 
-          {feedPosts.length ? (
-            <section className="media-modal__section">
-              <p className="section-eyebrow">Reseñas de cinerianos</p>
-              <div className="media-modal__reviews">
-                {feedPosts.map((post) => {
-                  const review = parseFeedReview(post.body);
-                  const initial = post.author?.trim().charAt(0).toUpperCase() || "C";
-
-                  return (
-                    <article className="media-modal__review-card" key={post.id}>
-                      <header className="media-modal__review-header">
-                        <div className="media-modal__review-avatar" aria-hidden="true">
-                          {post.avatarUrl ? (
-                            <img src={post.avatarUrl} alt="" />
-                          ) : (
-                            <span>{initial}</span>
-                          )}
-                        </div>
-                        <div className="media-modal__review-heading">
-                          <strong>{post.author}</strong>
-                          <span className="media-modal__review-meta">{post.createdAtLabel}</span>
-                        </div>
-                        {review ? (
-                          <span
-                            className="media-modal__review-reaction-icon"
-                            aria-label={getRatedReactionLabel(review.reaction)}
-                            title={getRatedReactionLabel(review.reaction)}
-                          >
-                            <RatedReactionIcon reaction={review.reaction} />
-                          </span>
-                        ) : null}
-                      </header>
-                      {review?.quote ? <p>{review.quote}</p> : null}
-                    </article>
-                  );
-                })}
-              </div>
-            </section>
+          {item ? (
+            <Suspense fallback={null}>
+              <TitleConversation item={item} userId={publicMode ? undefined : userId} reviewRevision={reviewRevision} onReviewCount={setReviewCount} />
+            </Suspense>
           ) : null}
 
           <section className="media-modal__section">
@@ -1156,7 +1074,8 @@ function MediaDetailsModal({
   onOpenTalent: (talent: TalentSearchItem) => void;
   onOpenUserProfile?: OpenUserProfile;
 }) {
-  const { details, feedPosts, isLoading, hasFailed, refreshFeedPosts } = useMediaDetailsData(item);
+  const { details, isLoading, hasFailed } = useMediaDetailsData(item);
+  const [reviewRevision, setReviewRevision] = useState(0);
   const socialSummary = useTitleSocialSummary(item, userId);
   const [shareLabel, setShareLabel] = useState("Compartir");
   const [saveLabel, setSaveLabel] = useState("Guardar");
@@ -1202,7 +1121,7 @@ function MediaDetailsModal({
       setIsWatchingBusy(true);
       setWatchingMessage(null);
       const { profile: nextProfile } = await changeCurrentWatching(profile.id, {
-        add: { tmdbId: item.id, mediaType: "tv", addedAt: new Date().toISOString() }
+        add: { tmdbId: item.id, mediaType: "tv", title: details?.title ?? item.title, addedAt: new Date().toISOString() }
       });
       onProfileUpdated(nextProfile);
     } catch {
@@ -1444,7 +1363,7 @@ function MediaDetailsModal({
       }
       setWatchedLabel(getRatedReactionLabel(input.reaction));
       setReviewItem(null);
-      void refreshFeedPosts();
+      setReviewRevision((previous) => previous + 1);
     } catch {
       setWatchedLabel("No pude marcar");
       window.setTimeout(() => setWatchedLabel("Ya la vi"), 1800);
@@ -1491,10 +1410,10 @@ function MediaDetailsModal({
           }}
         >
           <MediaDetailsSheet
-            key={`${item.mediaType}-${item.id}`}
+            key={`${userId ?? "public"}:${item.mediaType}-${item.id}`}
             item={item}
             details={details}
-            feedPosts={feedPosts}
+            reviewRevision={reviewRevision}
             socialSummary={socialSummary}
             isLoading={isLoading}
             hasFailed={hasFailed}
@@ -1638,7 +1557,7 @@ export function MediaDetailsProvider({
 }
 
 export function SharedMediaLanding({ item }: { item: MediaReference }) {
-  const { details, feedPosts, isLoading, hasFailed } = useMediaDetailsData(item);
+  const { details, isLoading, hasFailed } = useMediaDetailsData(item);
   const [shareLabel, setShareLabel] = useState("Compartir");
   const [activeTalent, setActiveTalent] = useState<TalentSearchItem | null>(null);
   const [activeEpisode, setActiveEpisode] = useState<EpisodeReference | null>(null);
@@ -1670,9 +1589,9 @@ export function SharedMediaLanding({ item }: { item: MediaReference }) {
       <div className="media-modal__frame" role="presentation">
         <div className="media-modal__panel" role="presentation">
           <MediaDetailsSheet
+            key={`${item.mediaType}-${item.id}`}
             item={item}
             details={details}
-            feedPosts={feedPosts}
             isLoading={isLoading}
             hasFailed={hasFailed}
             onShare={handleShare}

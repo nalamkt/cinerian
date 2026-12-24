@@ -138,6 +138,7 @@ export default function App() {
   const { enabledFeatures, defaultView, isLoading: isLoadingPublicConfiguration } = usePublicFeatureFlags();
   const sessionUserId = session?.user.id ?? null;
   const [localProfile, setLocalProfile] = useState<Profile | null>(profile);
+  const watchingGeneration = useRef(0);
   const [activeView, setActiveView] = useState<AppView>("feed");
   const [lastMainView, setLastMainView] = useState<AppView>("recommendations");
   const [isActiveViewRestored, setIsActiveViewRestored] = useState(false);
@@ -292,16 +293,22 @@ export default function App() {
     setLocalProfile(profile);
   }, [profile]);
 
+  function acceptWatchingChange(next: Profile) {
+    watchingGeneration.current += 1;
+    setLocalProfile((current) => current?.id === next.id
+      ? { ...current, current_watching: next.current_watching }
+      : current);
+  }
+
   useEffect(() => {
     if (!sessionUserId) return;
     const userId = sessionUserId;
-    let generation = 0;
     async function refreshWatching(event: StorageEvent) {
       if (event.key !== WATCHING_UPDATED_KEY + userId) return;
-      const request = ++generation;
+      const request = ++watchingGeneration.current;
       try {
         const entries = await readCurrentWatching(userId);
-        if (request === generation) {
+        if (request === watchingGeneration.current) {
           setLocalProfile((current) => current?.id === sessionUserId ? { ...current, current_watching: entries } : current);
         }
       } catch {
@@ -310,7 +317,7 @@ export default function App() {
     }
     window.addEventListener("storage", refreshWatching);
     return () => {
-      generation += 1;
+      watchingGeneration.current += 1;
       window.removeEventListener("storage", refreshWatching);
     };
   }, [sessionUserId]);
@@ -1000,10 +1007,12 @@ export default function App() {
             profile={localProfile}
             isOwnProfile
             watchingOnly={(isGlobalSearchOpen ? searchReturnRef.current?.view : activeView) === "watching"}
+            isActive={!selectedProfileRoute && !isGlobalSearchOpen && (activeView === "watching" || activeView === "user" || activeView === "watchlist")}
             watchlistOnly={(isGlobalSearchOpen ? searchReturnRef.current?.view : activeView) === "watchlist"}
             headerAction={ownProfileAction}
             profileMessage="Tu perfil publico va juntando automaticamente lo que marcaste como visto, guardaste en Watchlist y recomendaste en Cinerian."
             onProfileUpdated={setLocalProfile}
+            onWatchingUpdated={acceptWatchingChange}
             onOpenUserProfile={handleOpenUserProfile}
             onNavigateToSearch={accessControl.canAccessView("search") ? () => handleChangeView("search") : undefined}
             onNavigateToWatching={() => handleChangeView("watching")}
@@ -1082,7 +1091,7 @@ export default function App() {
     <MediaDetailsProvider
       userId={session.user.id}
       profile={localProfile}
-      onProfileUpdated={setLocalProfile}
+      onProfileUpdated={acceptWatchingChange}
       onOpenUserProfile={handleOpenUserProfile}
     >
       <VisualReadyGate canReveal={isActiveViewRestored} />

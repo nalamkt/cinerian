@@ -7,6 +7,15 @@ const SENTIMENT: Record<RatedReaction, string> = {
   disliked: "No le gusto"
 };
 
+export function parseFeedReview(body: string) {
+  const match =
+    body.match(/^(Le encanto|Le gusto|No le gusto) .+?(?:, le dio| y le dio) \d\/5 y dijo: "([\s\S]+)"\.?$/) ??
+    body.match(/^(Le encanto|Le gusto|No le gusto) .+? y dijo: "([\s\S]+)"\.?$/);
+  if (!match?.[2].trim()) return null;
+  const reaction = (Object.keys(SENTIMENT) as RatedReaction[]).find((key) => SENTIMENT[key] === match[1]);
+  return reaction ? { reaction, quote: match[2].trim() } : null;
+}
+
 export function buildWatchedPostBody(input: {
   item: DiscoveryItem;
   reaction: RatedReaction;

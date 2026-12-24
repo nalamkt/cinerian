@@ -1,0 +1,82 @@
+.title-conversation {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.title-conversation > h3,
+.title-conversation > p {
+  margin: 0;
+}
+
+.title-conversation .media-modal__review-heading {
+  display: grid;
+  gap: 2px;
+}
+
+.title-conversation :is(.media-modal__review-heading strong, .media-modal__review-meta) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.title-conversation .media-modal__review-card p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.title-conversation__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.title-conversation button {
+  min-height: 44px;
+}
+
+.title-conversation__form {
+  display: grid;
+  gap: 8px;
+}
+
+.title-conversation__form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  font: inherit;
+  font-size: max(16px, 1rem);
+}
+
+.title-conversation__checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.title-conversation__checkbox input {
+  accent-color: var(--accent);
+}
+
+.title-conversation__replies {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.title-conversation__replies > li {
+  padding: 8px 0 8px 12px;
+  border-inline-start: 2px solid rgba(255, 255, 255, 0.14);
+  overflow-wrap: anywhere;
+}
+
+.title-conversation > .profile-share-button {
+  justify-self: start;
+}

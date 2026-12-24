@@ -5871,6 +5871,17 @@ dialog.modal-backdrop::backdrop {
   color: var(--muted);
 }
 
+.profile-watching-card--no-poster {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.profile-watching__title {
+  justify-self: start;
+  text-align: left;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
 .profile-people-user {
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr);
