@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { deliverPush, episodesAiringToday, reservePushTest, selectRows, syncSeriesNotifications } from "./pushNotifications.js";
+import { buildTitleReplyPush } from "../api/push/dispatch.js";
 import diagnosticsHandler from "../api/push/diagnostics.js";
 
 test("distingue consulta vacía, respuesta inválida y error HTTP de Supabase", async () => {
@@ -104,6 +105,40 @@ const pushInput = {
 
 const testUserId = "00000000-0000-0000-0000-000000000001";
 const otherUserId = "00000000-0000-0000-0000-000000000002";
+
+test("push de charla o reseña valida relación, no expone texto y abre el aviso exacto", async (t) => {
+  const commentId = "00000000-0000-4000-8000-000000000003";
+  const post = { user_id: otherUserId, post_type: "discussion", discussion_tmdb_id: 41 };
+  const reply = { user_id: testUserId, post_id: "thread" };
+  const notice = { id: "notice", post_id: "thread", recipient_user_id: otherUserId,
+    feed_posts: post, feed_post_comments: reply };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const params = new URL(url).searchParams;
+    assert.equal(params.get("comment_id"), "eq." + commentId);
+    assert.equal(params.get("actor_user_id"), "eq." + testUserId);
+    assert.equal(params.get("deleted_at"), "is.null");
+    assert.equal(params.get("read_at"), "is.null");
+    assert.doesNotMatch(params.get("select"), /body/);
+    return Response.json([notice]);
+  });
+  const build = () => buildTitleReplyPush(pushConfig, commentId, testUserId);
+  const push = await build();
+  assert.equal(push.targetPath, "/?view=inbox&notice=notice");
+  assert.equal(push.recipientUserId, otherUserId);
+  assert.equal(push.eventKey, (await build()).eventKey);
+  Object.assign(post, { post_type: "rating", tmdb_id: 41 });
+  assert.match((await build()).title, /reseña/);
+  reply.user_id = otherUserId;
+  assert.equal(await build(), null);
+  reply.user_id = testUserId;
+  reply.post_id = "other";
+  assert.equal(await build(), null);
+  reply.post_id = "thread";
+  notice.recipient_user_id = testUserId;
+  assert.equal(await build(), null);
+  post.user_id = testUserId;
+  assert.equal(await build(), null);
+});
 
 function mockHttpResponse() {
   return {

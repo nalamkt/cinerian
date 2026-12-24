@@ -2058,6 +2058,55 @@ function parseSeasons(payload: Record<string, unknown>): SeasonSummary[] {
     });
 }
 
+type EpisodePerson = { name: string; character?: string; job?: string };
+type EpisodePayload = {
+  id: number; name?: string; overview?: string; still_path?: string; air_date?: string;
+  runtime?: number; vote_average?: number; vote_count?: number; production_code?: string;
+  guest_stars?: EpisodePerson[]; crew?: EpisodePerson[];
+  credits?: { cast?: EpisodePerson[]; guest_stars?: EpisodePerson[]; crew?: EpisodePerson[] };
+  images?: { stills?: { file_path: string }[] };
+  translations?: { translations?: { iso_639_1: string; data: { name?: string; overview?: string } }[] };
+};
+
+export async function getEpisodeDetails(ref: import("../types").EpisodeReference, signal: AbortSignal) {
+  if (!apiKey) return null;
+  const { showId, seasonNumber, episodeNumber, summary } = ref;
+  const url = new URL(`${baseUrl}/tv/${showId}/season/${seasonNumber}/episode/${episodeNumber}`);
+  url.searchParams.set("api_key", apiKey);
+  url.searchParams.set("language", "es-MX");
+  url.searchParams.set("append_to_response", "translations,credits,images");
+  url.searchParams.set("include_image_language", "es,en,null");
+  const response = await fetch(url, { signal });
+  if (!response.ok) return null;
+  const data: EpisodePayload = await response.json();
+  const translations = data.translations?.translations ?? [];
+  const spanish = translations.filter((t) => t.iso_639_1 === "es");
+  const english = translations.filter((t) => t.iso_639_1 === "en");
+  const names = [data.name, summary?.name, ...spanish.map((t) => t.data.name), ...english.map((t) => t.data.name)];
+  const name = names.find((value) => value?.trim() && !/^(episodio|capítulo|episode)\s+\d+$/i.test(value.trim()));
+  const overview = data.overview?.trim() || summary?.overview?.trim() || spanish.find((t) => t.data.overview?.trim())?.data.overview;
+  const fallback = !overview && english.find((t) => t.data.overview?.trim());
+  const runtime = data.runtime || summary?.runtime || null;
+  const airDate = data.air_date || summary?.airDate || null;
+  const stills = [...new Set([data.still_path, ...(data.images?.stills ?? []).map((s) => s.file_path)]
+    .filter(Boolean).map((path) => imageBase + path))];
+  const people = (entries: EpisodePerson[] = []) => [...new Set(entries.filter((p) => p.name).map((p) =>
+    [p.name, p.character || p.job].filter(Boolean).join(" · ")))];
+  return {
+    id: data.id, seasonNumber, episodeNumber,
+    name: name || data.name || summary?.name || `Episodio ${episodeNumber}`,
+    overview: overview || (fallback ? fallback.data.overview : "") || "",
+    inEnglish: Boolean(fallback),
+    runtime, airDate, airDateLabel: formatDate(airDate), runtimeLabel: formatRuntime(runtime),
+    score: data.vote_average ?? summary?.score ?? 0, votes: data.vote_count,
+    stillUrl: stills[0] || summary?.stillUrl || null, photos: stills.slice(1),
+    productionCode: data.production_code,
+    guests: people(data.credits?.guest_stars ?? data.guest_stars),
+    cast: people(data.credits?.cast),
+    crew: people(data.credits?.crew ?? data.crew)
+  };
+}
+
 export async function getSeasonEpisodes(
   showId: number,
   seasonNumber: number

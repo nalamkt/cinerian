@@ -36,6 +36,7 @@ type InboxPanelProps = {
   userId: string;
   active: boolean;
   onStartRecommendation?: () => void;
+  onTargetHandled?: () => void;
   openTarget?: { target: ActivityTarget; key: number } | null;
 };
 
@@ -154,7 +155,7 @@ function CommentPostPreviewModal({
   );
 }
 
-export function InboxPanel({ userId, active, onStartRecommendation, openTarget }: InboxPanelProps) {
+export function InboxPanel({ userId, active, onStartRecommendation, openTarget, onTargetHandled }: InboxPanelProps) {
   const { openMediaDetails } = useMediaDetails();
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(max-width: 900px)").matches : false
@@ -188,7 +189,9 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
   const [postPreviewNotification, setPostPreviewNotification] = useState<CommentInboxNotification | null>(null);
   const manuallyUnreadReplyMessageIds = useRef(new Set<string>());
   const manuallyUnreadCommentIds = useRef(new Set<string>());
-  const handledOpenTargetRef = useRef<number | null>(null);
+  const handledOpenTargetRef = useRef<typeof openTarget>(null);
+  const requested = openTarget ?? handledOpenTargetRef.current;
+  const noticeId = requested?.target.kind === "comment" ? requested.target.id : undefined;
   const swipeRef = useRef<{
     id: string | null;
     startX: number;
@@ -304,10 +307,11 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
       const request = ++requestNumber;
       if (!silent) setIsCommentsLoading(true);
       try {
-        const notifications = await fetchCommentNotifications(userId);
+        const notifications = await fetchCommentNotifications(userId, noticeId);
         if (isMounted && request === requestNumber) {
           setCommentNotifications(notifications);
-          setCommentsError(null);
+          setCommentsError(noticeId && !notifications.some((entry) => entry.id === noticeId)
+            ? "Este aviso ya no está disponible." : null);
         }
       } catch {
         if (isMounted && request === requestNumber) setCommentsError("No pude cargar los comentarios. Volvé a intentarlo más tarde.");
@@ -325,7 +329,7 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
       isMounted = false;
       window.removeEventListener(INBOX_UPDATED_EVENT, handleUpdate as EventListener);
     };
-  }, [category, userId]);
+  }, [category, userId, noticeId]);
 
   const visibleMessages = useMemo(() => {
     const byId = new Map<string, RecommendationMessage>();
@@ -525,7 +529,7 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
   }, [category, isMobile]);
 
   useEffect(() => {
-    if (!openTarget || handledOpenTargetRef.current === openTarget.key) return;
+    if (!active || !openTarget || handledOpenTargetRef.current === openTarget) return;
     const targetCategory = activityTargetCategory(openTarget.target);
     if (category !== targetCategory) {
       setCategory(targetCategory);
@@ -540,11 +544,24 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
       const comment = commentNotifications.find((item) => item.id === openTarget.target.id);
       if (!comment) return;
       setSearchQuery("");
-      setActiveCommentId(comment.id);
-      setPostPreviewNotification(comment);
+      openComment(comment);
     }
-    handledOpenTargetRef.current = openTarget.key;
-  }, [category, commentNotifications, openTarget, visibleMessages]);
+    handledOpenTargetRef.current = openTarget;
+    if (openTarget.target.kind === "comment") onTargetHandled?.();
+  }, [active, category, commentNotifications, openTarget, visibleMessages]);
+
+  function openComment(notification: CommentInboxNotification) {
+    if (notification.conversation) {
+      openMediaDetails({
+        ...notification.conversation,
+        thread: { postId: notification.postId, commentId: notification.commentId }
+      });
+      if (!notification.readAt) void handleSetCommentReadState(notification, true);
+      return;
+    }
+    setActiveCommentId(notification.id);
+    setPostPreviewNotification(notification);
+  }
 
   useEffect(() => {
     setSearchQuery("");
@@ -1563,11 +1580,7 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget }
                   query={searchQuery}
                   onQueryChange={setSearchQuery}
                   pendingId={pendingMessageId}
-                  onOpen={(notification) => {
-                    setActiveCommentId(notification.id);
-                    setPostPreviewNotification(notification);
-                    if (!notification.readAt) void handleSetCommentReadState(notification, true);
-                  }}
+                  onOpen={openComment}
                   onToggleRead={(notification) => void handleSetCommentReadState(notification, !notification.readAt)}
                   onDismiss={(notification) => void handleDismissComment(notification)}
                 />

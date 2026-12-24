@@ -1,5 +1,6 @@
 import type { MediaType } from "../types";
 import { attachPublicProfiles, mapFeedCommentRow, mapFeedRow, type FeedCommentRow, type FeedPostRow } from "./feed";
+import { queueInboxPushNotification } from "./pushNotifications";
 import { parseFeedReview } from "./reviews";
 import { supabase } from "./supabase";
 
@@ -14,21 +15,22 @@ export async function countTitleReviews(item: { id: number; mediaType: MediaType
   return error ? null : count;
 }
 
-export async function fetchTitleConversation(item: { id: number; mediaType: MediaType }, page = 0) {
+export async function fetchTitleConversation(item: { id: number; mediaType: MediaType }, page = 0, postId?: string) {
   const client = supabase;
   if (!Number.isSafeInteger(item.id) || item.id <= 0 || !client) {
     return { posts: [], hasMore: false, enabled: false };
   }
   const range = [page * TITLE_PAGE_SIZE, (page + 1) * TITLE_PAGE_SIZE] as const;
-  const { data, error } = await client.from("feed_posts")
+  const query = client.from("feed_posts")
     .select(`${TITLE_POST_COLUMNS}, discussion_tmdb_id, contains_spoilers, feed_post_comments(count)`)
     .eq("media_type", item.mediaType)
     .or(`and(post_type.eq.rating,tmdb_id.eq.${item.id},body.ilike.* y dijo:*),and(post_type.eq.discussion,discussion_tmdb_id.eq.${item.id})`)
     .order("created_at", { ascending: false }).order("id", { ascending: false })
     .range(...range);
+  const { data, error } = await (postId ? query.eq("id", postId) : query);
 
   let rows: FeedPostRow[];
-  if (error?.code === "42703") {
+  if (!postId && error?.code === "42703") {
     // A frontend deployed before the SQL can still show the original reviews.
     const legacy = await client.from("feed_posts").select(TITLE_POST_COLUMNS)
       .eq("media_type", item.mediaType).eq("tmdb_id", item.id).eq("post_type", "rating")
@@ -88,11 +90,24 @@ export async function createTitleDiscussion(input: TitleMessage & { item: { id: 
   if (error) throw error;
 }
 
-export async function createTitleReply(input: TitleMessage & { postId: string }) {
+export async function createTitleReply(input: TitleMessage & { postId: string; authorId?: string }) {
   if (!supabase) throw new Error("No se pudo conectar.");
-  const { error } = await supabase.from("feed_post_comments").insert({
+  const { data, error } = await supabase.from("feed_post_comments").insert({
     ...titleMessage(input), post_id: input.postId
-  });
-  // No legacy feed or inbox notification: neither surface should preview spoilers.
+  }).select("id").single();
   if (error) throw error;
+  if (!input.authorId || input.authorId === input.userId) return;
+
+  // The reply is committed. A failed notification must never prompt a second submission.
+  try {
+    const notice = await supabase.from("feed_post_comment_notifications").insert({
+      comment_id: data.id, post_id: input.postId,
+      actor_user_id: input.userId, recipient_user_id: input.authorId
+    });
+    if (notice.error) throw notice.error;
+    void queueInboxPushNotification({ type: "title_reply", commentId: data.id })
+      .catch(() => console.warn("[push] No se pudo notificar la respuesta."));
+  } catch {
+    console.warn("Respuesta guardada sin confirmación del aviso.");
+  }
 }

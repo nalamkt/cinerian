@@ -529,6 +529,13 @@ export default function App() {
       searchReturnRef.current = { view: storedView ?? preferredView ?? "recommendations", profileRoute: null, url: "/" };
       setIsGlobalSearchOpen(true);
     }
+    const url = new URL(window.location.href);
+    const notice = url.searchParams.get("notice");
+    if (initialView === "inbox" && notice && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(notice)) {
+      setInboxTarget({ target: { kind: "comment", id: notice }, key: 1 });
+      url.searchParams.delete("notice");
+      window.history.replaceState(window.history.state, "", url);
+    }
     setActiveView(initialView);
     hasAppliedDefaultViewRef.current = true;
     restoredActiveViewUserRef.current = sessionUserId;
@@ -995,6 +1002,7 @@ export default function App() {
             userId={session!.user.id}
             active={activeView === "inbox" && !selectedProfileRoute}
             openTarget={inboxTarget}
+            onTargetHandled={() => setInboxTarget(null)}
             onStartRecommendation={canSearch ? () => handleChangeView("search") : undefined}
           />
           </Suspense>

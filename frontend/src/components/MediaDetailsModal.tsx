@@ -30,10 +30,11 @@ import { buildSharedMediaUrl, shareMediaLink } from "../lib/share";
 import { getSeasonCast, getTitleById, getTitleDetails } from "../lib/tmdb";
 import type { EpisodeReference, MediaDetails, DiscoveryItem, TalentSearchItem } from "../types";
 
-export type MediaReference = Pick<DiscoveryItem, "id" | "mediaType" | "title">;
+export type MediaReference = Pick<DiscoveryItem, "id" | "mediaType" | "title"> & { thread?: { postId: string; commentId: string } };
 
 type MediaDetailsContextValue = {
   openMediaDetails: (item: MediaReference) => void;
+  openTalentDetails: (item: TalentSearchItem) => void;
   pushMediaDetails: (item: MediaReference) => void;
   isMediaDetailsOpen: boolean;
 };
@@ -851,7 +852,7 @@ export function MediaDetailsSheet({
 
           {item ? (
             <Suspense fallback={null}>
-              <TitleConversation item={item} userId={publicMode ? undefined : userId} reviewRevision={reviewRevision} onReviewCount={setReviewCount} />
+              <TitleConversation key={item.thread?.commentId} item={item} userId={publicMode ? undefined : userId} reviewRevision={reviewRevision} onReviewCount={setReviewCount} />
             </Suspense>
           ) : null}
 
@@ -1510,7 +1511,7 @@ export function MediaDetailsProvider({
   const activeTalent = activeEntry?.kind === "talent" ? activeEntry.item : null;
 
   function openMediaDetails(item: MediaReference) {
-    setDetailStack([{ kind: "media", item }]);
+    openRelatedMedia(item);
   }
 
   function closeMediaDetails() {
@@ -1529,6 +1530,7 @@ export function MediaDetailsProvider({
     <MediaDetailsContext.Provider
       value={{
         openMediaDetails,
+        openTalentDetails: openRelatedTalent,
         pushMediaDetails: openRelatedMedia,
         isMediaDetailsOpen: detailStack.length > 0
       }}

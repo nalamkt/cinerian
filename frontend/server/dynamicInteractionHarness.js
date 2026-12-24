@@ -201,7 +201,9 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
     removed: new Set(),
     replyRows: [],
     titlePosts: [],
-    titleReplies: [],
+    titleReplies: opt.notice ? [{
+      id: uid(6), post_id: uid(7), user_id: uid(2), body: "Secreto del final", contains_spoilers: true, created_at: now
+    }] : [],
     profile: shared?.profile ?? {},
     follows: new Map(),
     fail: {},
@@ -381,6 +383,7 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
             const record = { ...input, id: crypto.randomUUID(), created_at: new Date().toISOString() };
             if (key === "feed_posts") f.titlePosts.unshift(record);
             else f.titleReplies.push(record);
+            if (key === "feed_post_comments") return json({ id: record.id });
           }
           if (key === "media_reactions") {
             if (method === "DELETE") {
@@ -561,12 +564,21 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
           ];
         if (opt.resumeSeries && key === "episode_watched" && q.get("tmdb_show_id")?.includes("18"))
           rows = [{ tmdb_show_id: 18, season_number: 2, episode_number: 1 }];
+        if (opt.notice && key === "feed_post_comment_notifications") {
+          rows = opt.oldNotice && !q.has("id") ? [] : [{
+            id: uid(5), post_id: uid(7), comment_id: uid(6), recipient_user_id: me, actor_user_id: uid(2),
+            created_at: now, read_at: opt.oldNotice ? now : null, deleted_at: null,
+            feed_posts: { post_type: "discussion", discussion_tmdb_id: 41, media_type: "tv", body: "Mi charla" },
+            feed_post_comments: { body: "Secreto del final" }
+          }];
+        }
         if (opt.titleConversation && key === "feed_posts" && q.get("select")?.includes("discussion_tmdb_id")) {
           const review = {
             id: uid(7), user_id: uid(2), body: 'Le gusto Horizonte y dijo: "El principio fue lo mejor."',
             post_type: "rating", tmdb_id: 41, media_type: "tv", created_at: "2025-01-01T12:00:00Z",
           };
-          rows = [...f.titlePosts, review].filter((row) =>
+          if (opt.notice) Object.assign(review, { user_id: me, post_type: "discussion", body: "Mi charla", discussion_tmdb_id: 41 });
+          rows = (opt.oldNotice && !q.has("id") ? [] : [...f.titlePosts, review]).filter((row) =>
             q.get("media_type") === "eq." + row.media_type &&
             q.get("or")?.includes("eq." + (row.discussion_tmdb_id ?? row.tmdb_id))
           ).map((row) => ({
@@ -638,6 +650,10 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
         if (opt.watchingDetailsFailure && s === "/3/tv/201" && !q.has("append_to_response"))
           return json({}, 503);
 
+        if (opt.enrichEpisode && s.endsWith("/aggregate_credits")) return json(data(41).credits);
+        if (opt.enrichEpisode && s.endsWith("/search/person")) return json({
+          results: [{ id: 452, name: "Juana Prueba", known_for_department: "Acting", known_for: [data(5)] }], total_pages: 1,
+        });
         if (s.includes("/person/"))
           return json({
             id: 452,
@@ -649,7 +665,12 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
           return json({
             id: 123,
             name: "Capítulo 1",
-            overview: "Una historia de aventuras.",
+            overview: opt.enrichEpisode ? "" : "Una historia de aventuras.",
+            ...(opt.enrichEpisode ? {
+              translations: { translations: [{ iso_639_1: "es", data: { overview: "Un regreso inesperado." } }] },
+              credits: { guest_stars: [{ name: "Eva Prueba", character: "Rosa" }] },
+              still_path: "/still.jpg", vote_count: 15, vote_average: 8.1
+            } : {}),
             episode_number: 1,
             season_number: 1,
             air_date: "2024-10-10",

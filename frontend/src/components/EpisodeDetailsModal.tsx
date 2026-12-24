@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { getSeasonEpisodes } from "../lib/tmdb";
+import { getEpisodeDetails } from "../lib/tmdb";
 import {
   getEpisodeWatchedAt,
   hydrateWatchedEpisodes,
   setEpisodeWatched,
   subscribeToWatchedEpisodes
 } from "../lib/episodeWatched";
-import type { EpisodeReference, EpisodeSummary } from "../types";
+import type { EpisodeReference } from "../types";
 import { ModalBackdrop } from "./ModalBackdrop";
 
 type EpisodeDetailsModalProps = {
@@ -26,7 +26,8 @@ function formatWatchedShort(iso: string | null): string {
 }
 
 export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetailsModalProps) {
-  const [episode, setEpisode] = useState<EpisodeSummary | null>(null);
+  const [details, setEpisode] = useState<Awaited<ReturnType<typeof getEpisodeDetails>>>(null);
+  const episode = details ?? reference?.summary;
   const [loading, setLoading] = useState(false);
   const [watchedAt, setWatchedAt] = useState<string | null>(null);
 
@@ -41,13 +42,13 @@ export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetai
     setLoading(true);
     setEpisode(null);
 
-    getSeasonEpisodes(reference.showId, reference.seasonNumber)
-      .then((episodes) => {
-        if (!isMounted) return;
-        const match = episodes.find(
-          (candidate) => candidate.episodeNumber === reference.episodeNumber
-        );
-        setEpisode(match ?? null);
+    const controller = new AbortController();
+    getEpisodeDetails(reference, controller.signal)
+      .then((result) => {
+        if (isMounted) setEpisode(result);
+      })
+      .catch(() => {
+        if (isMounted) setEpisode(null);
       })
       .finally(() => {
         if (isMounted) setLoading(false);
@@ -68,6 +69,7 @@ export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetai
 
     return () => {
       isMounted = false;
+      controller.abort();
       unsubscribe();
     };
   }, [reference, userId]);
@@ -78,10 +80,10 @@ export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetai
     const items: string[] = [];
     if (episode.airDateLabel) items.push(episode.airDateLabel);
     if (episode.runtimeLabel) items.push(episode.runtimeLabel);
-    if (episode.score) items.push(`★ ${episode.score.toFixed(1)}`);
+    if (episode.score) items.push(`TMDB ${episode.score.toFixed(1)}${details?.votes ? ` (${details.votes} votos)` : ""}`);
     if (isPilot) items.push("ESTRENO");
     return items;
-  }, [episode, isPilot]);
+  }, [details, episode, isPilot]);
 
   if (!reference) {
     return null;
@@ -132,18 +134,9 @@ export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetai
           >
             ×
           </button>
-          <div
-            className="episode-modal__hero"
-            style={
-              episode?.stillUrl
-                ? {
-                    backgroundImage: `linear-gradient(180deg, rgba(11, 10, 8, 0.05), rgba(17, 14, 10, 0.85)), url(${episode.stillUrl})`
-                  }
-                : undefined
-            }
-          />
+          {episode?.stillUrl ? <img className="episode-modal__hero" src={episode.stillUrl} alt="" /> : null}
           <div className="episode-modal__body">
-            <button type="button" className="episode-modal__breadcrumb">
+            <button type="button" className="episode-modal__breadcrumb" onClick={onClose}>
               {reference.showTitle.toUpperCase()}
               <span aria-hidden="true"> ›</span>
             </button>
@@ -159,7 +152,7 @@ export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetai
                   <p className="episode-modal__meta">{metaParts.join(" • ")}</p>
                 ) : null}
                 {episode.overview ? (
-                  <p className="episode-modal__overview">{episode.overview}</p>
+                  <p className="episode-modal__overview">{details?.inEnglish ? "En inglés: " : ""}{episode.overview}</p>
                 ) : null}
 
                 <div className="episode-modal__actions">
@@ -176,10 +169,22 @@ export function EpisodeDetailsModal({ reference, userId, onClose }: EpisodeDetai
                   </button>
                 </div>
 
-                <div className="episode-modal__placeholder">
-                  <strong>Valora este episodio</strong>
-                  <p>Proximamente vas a poder puntuarlo y contar como te hizo sentir.</p>
-                </div>
+                {loading ? <p role="status">Buscando detalles…</p> : null}
+                {details ? <>
+                  {details.photos.length ? (
+                    <div className="episode-modal__photos" aria-label="Imágenes del episodio">
+                      {details.photos.map((src) => <img key={src} src={src} loading="lazy" alt="" />)}
+                    </div>
+                  ) : null}
+                  {([["Invitados", details.guests], ["Reparto", details.cast], ["Equipo técnico", details.crew]] as const)
+                    .map(([label, people]) => people.length ? (
+                      <details key={label}>
+                        <summary>{label} ({people.length})</summary>
+                        <ul>{people.map((person) => <li key={person}>{person}</li>)}</ul>
+                      </details>
+                    ) : null)}
+                  {details.productionCode ? <small>Código de producción: {details.productionCode}</small> : null}
+                </> : null}
               </>
             ) : (
               <p className="media-modal__empty">No pudimos cargar este episodio.</p>

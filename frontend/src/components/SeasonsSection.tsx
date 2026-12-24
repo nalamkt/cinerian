@@ -166,6 +166,7 @@ export function SeasonsSection({ showId, showTitle, seasons, onOpenEpisode, user
             onOpenEpisode({
               showId,
               showTitle,
+              summary: nextEpisodeDetails,
               seasonNumber: nextEpisode.seasonNumber,
               episodeNumber: nextEpisode.episodeNumber
             })
@@ -256,6 +257,7 @@ export function SeasonsSection({ showId, showTitle, seasons, onOpenEpisode, user
                             onOpenEpisode({
                               showId,
                               showTitle,
+                              summary: episode,
                               seasonNumber: episode.seasonNumber,
                               episodeNumber: episode.episodeNumber
                             })

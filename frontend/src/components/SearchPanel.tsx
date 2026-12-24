@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { useMediaDetails } from "./MediaDetailsModal";
 import { CatalogPoster } from "./CatalogPoster";
 import { SendRecommendationModal } from "./SendRecommendationModal";
-import { TalentDetailsModal } from "./TalentDetailsModal";
 import { WatchReviewModal } from "./WatchReviewModal";
 import { getRatedReactionLabel, RatedReactionIcon } from "./RatedReactionIcon";
 import { useDiscovery } from "../hooks/useDiscovery";
@@ -156,7 +155,7 @@ const SearchInput = memo(function SearchInput({ query, onQueryChange, inputRef, 
 });
 
 export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDiscover, onToggleBrowse, showInput = true, showBrowseToggle = true, showRecents = false, dedicated = false, onClose, onOpenUserProfile, active = true }: SearchPanelProps) {
-  const { openMediaDetails } = useMediaDetails();
+  const { openMediaDetails, openTalentDetails } = useMediaDetails();
   const [storedReactions, setStoredReactions] = useState<StoredReaction[]>([]);
   const [areReactionsReady, setAreReactionsReady] = useState(false);
   const [forYouTitles, setForYouTitles] = useState<DiscoveryItem[]>([]);
@@ -184,7 +183,6 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
   const [isBrowseLoading, setIsBrowseLoading] = useState(false);
   const [isTalentLoading, setIsTalentLoading] = useState(false);
   const [talentError, setTalentError] = useState<string | null>(null);
-  const [activeTalent, setActiveTalent] = useState<TalentSearchItem | null>(null);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches(userId));
   const [searchFilters, setSearchFilters] = useState<SearchFilters>(DEFAULT_SEARCH_FILTERS);
@@ -853,7 +851,7 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
               key={talent.id}
               type="button"
               className="talent-search-card"
-              onClick={() => setActiveTalent(talent)}
+              onClick={() => openTalentDetails(talent)}
             >
               <img src={talent.profileUrl ?? "/images/base.png"} alt={talent.name} />
               <span className="talent-search-card__copy">
@@ -940,7 +938,7 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
                     className="search-browse__talent"
                     key={talent.id}
                     type="button"
-                    onClick={() => setActiveTalent(talent)}
+                    onClick={() => openTalentDetails(talent)}
                   >
                     <img src={talent.profileUrl ?? "/images/base.png"} alt={talent.name} />
                     <strong>{talent.name}</strong>
@@ -978,7 +976,6 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
         item={sendItem}
         onClose={() => setSendItem(null)}
       />
-      <TalentDetailsModal item={activeTalent} userId={userId} onClose={() => setActiveTalent(null)} />
     </section>
   );
 }

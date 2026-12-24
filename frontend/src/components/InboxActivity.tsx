@@ -37,7 +37,7 @@ export function InboxCommentList({ notifications, query, onQueryChange, pendingI
           <time dateTime={item.createdAt}>{item.createdAtLabel}</time>
           <p>{item.body || "El comentario ya no está disponible."}</p>
           <div className="inbox-comments__actions">
-            <button type="button" onClick={() => onOpen(item)} disabled={pendingId === item.id}>Ver publicación</button>
+            <button type="button" onClick={() => onOpen(item)} disabled={pendingId === item.id}>{item.conversation ? "Ver conversación" : "Ver publicación"}</button>
             <button type="button" onClick={() => onToggleRead(item)} disabled={pendingId === item.id}>{item.readAt ? "Marcar no leído" : "Marcar leído"}</button>
             <button type="button" onClick={() => onDismiss(item)} disabled={pendingId === item.id}>Descartar</button>
           </div>

@@ -13,10 +13,10 @@ import type { FeedComment, FeedEntry, MediaType } from "../types";
 import { getRatedReactionLabel, RatedReactionIcon } from "./RatedReactionIcon";
 import "./TitleConversation.css";
 
-type Title = { id: number; mediaType: MediaType };
+type Title = { id: number; mediaType: MediaType; thread?: { postId: string; commentId: string } };
 type Message = { body: string; containsSpoilers: boolean };
 
-function useTitleConversation({ id, mediaType }: Title, userId: string | undefined, reviewRevision: number) {
+function useTitleConversation({ id, mediaType, thread }: Title, userId: string | undefined, reviewRevision: number) {
   const [refresh, setRefresh] = useState(0);
   const [paging, setPaging] = useState({ reviewRevision, page: 0 });
   const page = paging.reviewRevision === reviewRevision ? paging.page : 0;
@@ -28,7 +28,14 @@ function useTitleConversation({ id, mediaType }: Title, userId: string | undefin
     let active = true;
     setLoading(true);
     setFailed(false);
-    void fetchTitleConversation({ id, mediaType }, page).then((next) => {
+    async function loadPage() {
+      const item = { id, mediaType };
+      const next = await fetchTitleConversation(item, page);
+      if (page || !thread || next.posts.some((post) => post.id === thread.postId)) return next;
+      const target = await fetchTitleConversation(item, 0, thread.postId);
+      return { ...next, posts: [...target.posts, ...next.posts] };
+    }
+    void loadPage().then((next) => {
       if (!active) return;
       setResult((previous) => ({
         ...next,
@@ -40,7 +47,7 @@ function useTitleConversation({ id, mediaType }: Title, userId: string | undefin
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [id, mediaType, userId, page, refresh, reviewRevision]);
+  }, [id, mediaType, userId, page, refresh, reviewRevision, thread]);
 
   return {
     ...result, isLoading, failed,
@@ -110,13 +117,16 @@ function Composer({ label, action, onSend, onCancel }: {
   );
 }
 
-function ConversationThread({ post, userId, enabled, onRemoved }: {
+function ConversationThread({ post, userId, enabled, onRemoved, target }: {
+  target?: string;
   post: FeedEntry;
   userId?: string;
   enabled: boolean;
   onRemoved: () => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(Boolean(target));
+  const targetRef = useRef<HTMLLIElement>(null);
+  const visited = useRef(false);
   const [replying, setReplying] = useState(false);
   const [replies, setReplies] = useState<FeedComment[] | null>(null);
   const [revision, setRevision] = useState(0);
@@ -140,6 +150,13 @@ function ConversationThread({ post, userId, enabled, onRemoved }: {
     });
     return () => { active = false; };
   }, [enabled, expanded, post.id, revision, userId]);
+
+  useEffect(() => {
+    if (!target || !replies || visited.current || !targetRef.current) return;
+    visited.current = true;
+    targetRef.current.focus({ preventScroll: true });
+    targetRef.current.scrollIntoView({ block: "center" });
+  }, [target, replies]);
 
   function closeReply() {
     setReplying(false);
@@ -210,7 +227,7 @@ function ConversationThread({ post, userId, enabled, onRemoved }: {
         {expanded ? (
           <>
             {replies?.length ? <ul className="title-conversation__replies">{replies.map((reply) => (
-              <li key={reply.id}>
+              <li key={reply.id} ref={target === reply.id ? targetRef : undefined} tabIndex={target === reply.id ? -1 : undefined}>
                 <strong>{reply.author}</strong> <span className="media-modal__review-meta">{reply.createdAtLabel}</span>
                 <SpoilerText body={reply.body} containsSpoilers={reply.containsSpoilers} />
                 {reply.userId === userId ? (
@@ -223,7 +240,7 @@ function ConversationThread({ post, userId, enabled, onRemoved }: {
             {replying && userId ? (
               <Composer label={`Respuesta a ${post.author}`} action="Publicar respuesta" onCancel={closeReply}
                 onSend={async (input) => {
-                  await createTitleReply({ ...input, postId: post.id, userId });
+                  await createTitleReply({ ...input, postId: post.id, authorId: post.userId, userId });
                   closeReply();
                   setRevision((value) => value + 1);
                   setMessage("Respuesta publicada.");
@@ -293,11 +310,13 @@ export function TitleConversation({ item, userId, reviewRevision, onReviewCount 
             : !posts.length ? <p>Todavía no hay charlas ni reseñas sobre este título.</p> : null}
       <div className="media-modal__reviews">
         {posts.map((post) => (
-          <ConversationThread key={post.id} post={post} userId={userId} enabled={state.enabled}
+          <ConversationThread target={item.thread?.postId === post.id ? item.thread.commentId : undefined} key={post.id} post={post} userId={userId} enabled={state.enabled}
             onRemoved={() => { setRemoved((previous) => [...previous, post.id]); state.reload(); }}
           />
         ))}
       </div>
+      {item.thread && !state.isLoading && !state.failed && !posts.some((post) => post.id === item.thread?.postId)
+        ? <p role="status">Esta conversación ya no está disponible.</p> : null}
       {state.hasMore && !state.failed ? (
         <button type="button" className="profile-share-button" disabled={state.isLoading} onClick={state.loadMore}>Ver más publicaciones</button>
       ) : null}

@@ -4,6 +4,7 @@ import {
   getPushConfig,
   jsonResponse,
   requestBody,
+  selectRows,
   selectSingleById
 } from "../../server/pushNotifications.js";
 
@@ -74,6 +75,30 @@ async function buildReplyPush(config, replyId, senderId) {
   };
 }
 
+export async function buildTitleReplyPush(config, commentId, senderId) {
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(commentId)) return null;
+  const [notice] = await selectRows(config, "feed_post_comment_notifications", {
+    select: "id,recipient_user_id,post_id,feed_post_comments(user_id,post_id),feed_posts(user_id,post_type,tmdb_id,discussion_tmdb_id)",
+    comment_id: `eq.${commentId}`, actor_user_id: `eq.${senderId}`,
+    deleted_at: "is.null", read_at: "is.null", limit: 1
+  });
+  const post = notice?.feed_posts;
+  const reply = notice?.feed_post_comments;
+  if (!post || !reply || reply.user_id !== senderId || reply.post_id !== notice.post_id ||
+      post.user_id !== notice.recipient_user_id || post.user_id === senderId) return null;
+  const review = post.post_type === "rating" && post.tmdb_id;
+  if (!review && !(post.post_type === "discussion" && post.discussion_tmdb_id)) return null;
+  return {
+    recipientUserId: post.user_id,
+    eventKey: `inbox:title-reply:${commentId}`,
+    notificationType: "inbox_message",
+    title: review ? "Respondieron a tu reseña" : "Respondieron a tu charla",
+    body: "Tocá para abrir la conversación en Cinerian.",
+    targetPath: `/?view=inbox&notice=${notice.id}`,
+    metadata: { type: "title_reply", notificationId: notice.id }
+  };
+}
+
 export default async function handler(request, response) {
   if (request.method !== "POST") {
     response.setHeader("Allow", "POST");
@@ -95,7 +120,9 @@ export default async function handler(request, response) {
         ? await buildRecommendationPush(config, body.messageId, senderId)
         : body.type === "reply" && typeof body.replyId === "string"
           ? await buildReplyPush(config, body.replyId, senderId)
-          : null;
+          : body.type === "title_reply" && typeof body.commentId === "string"
+            ? await buildTitleReplyPush(config, body.commentId, senderId)
+            : null;
 
     if (!notification) {
       jsonResponse(response, 404, { error: "No encontré un mensaje válido para notificar." });

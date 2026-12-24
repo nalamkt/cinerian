@@ -13936,6 +13936,10 @@ dialog.modal-backdrop::backdrop {
 
 .episode-modal__panel {
   position: relative;
+  display: block;
+  max-width: 680px;
+  background: var(--surface, #17191f);
+  border-radius: 20px;
   padding: 0;
   overflow: hidden;
 }
@@ -13957,19 +13961,40 @@ dialog.modal-backdrop::backdrop {
 }
 
 .episode-modal__hero {
-  height: 240px;
-  background-color: #111;
-  background-size: cover;
-  background-position: center;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+
+.episode-modal__photos {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+}
+
+.episode-modal__photos img {
+  width: 80%;
+  flex: none;
+  border-radius: 12px;
+}
+
+.episode-modal__body summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-weight: 700;
 }
 
 .episode-modal__body {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   padding: 20px 22px 28px;
   display: grid;
   gap: 14px;
 }
 
 .episode-modal__breadcrumb {
+  max-width: calc(100% - 46px);
   justify-self: start;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -14069,10 +14094,6 @@ dialog.modal-backdrop::backdrop {
   .media-modal__episode-still {
     width: 92px;
     height: 58px;
-  }
-
-  .episode-modal__hero {
-    height: 200px;
   }
 
   .episode-modal__title {

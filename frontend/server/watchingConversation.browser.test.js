@@ -14,6 +14,47 @@ const show = (element) => element.waitFor({ state: "visible" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
 
 for (const engine of ["chromium", "webkit"]) {
+  test(`Aviso abre la respuesta dentro de la charla sin revelar spoilers (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 390, 844, "inbox&notice=00000000-0000-4000-8000-000000000005", "ok", { titleConversation: true, notice: true, oldNotice: engine === "webkit" });
+    const thread = page.locator(".title-conversation__replies li");
+    await show(thread);
+    assert.equal(await page.getByText("Secreto del final").count(), 0);
+    await button(thread, "Contiene spoilers · Mostrar").click();
+    await show(thread.getByText("Secreto del final"));
+    await button(page, "Volver").click();
+    await button(page, "Ver conversación").click();
+    await show(thread);
+    assert.equal(await page.getByText("Secreto del final").count(), 0);
+  });
+
+  test(`Ficha de episodio y regreso por capas desde un crédito (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 390, 844, "watching", "ok", { enrichEpisode: true });
+    await button(page, "Horizonte").click();
+    await page.locator("button.media-modal__next-episode").click();
+    const episode = page.getByRole("dialog", { name: "Detalle del episodio" });
+    await show(episode.getByText("Un regreso inesperado."));
+    await episode.locator("summary").first().click();
+    await show(episode.getByText("Eva Prueba · Rosa"));
+    await button(episode, "Cerrar").click();
+    await page.locator(".media-modal__cast-card").first().click();
+    await page.locator(".talent-modal__credit").first().click();
+    await button(page, "Volver").click();
+    await show(page.locator(".talent-modal__credit").first());
+    await button(page.locator(".media-modal__backdrop--talent"), "Volver").click();
+    await show(page.getByRole("heading", { name: "Horizonte", exact: true }));
+    await button(page, "Volver").click();
+    await page.getByRole("button", { name: /Abrir búsqueda global/ }).filter({ visible: true }).first().click();
+    await page.getByPlaceholder(/Películas, series/).filter({ visible: true }).first().fill("Juana Prueba");
+    await page.locator(".talent-search-card").first().click();
+    await page.locator(".talent-modal__credit").first().click();
+    await button(page, "Volver").click();
+    await show(page.locator(".talent-modal__credit").first());
+  });
+
   test(`Viendo muestra el titulo sin capsula y un degradado sobre todo el poster (${engine})`, { skip: !playwright }, async (t) => {
     const browser = await playwright[engine].launch({ headless: true });
     t.after(() => browser.close());
@@ -158,6 +199,10 @@ for (const engine of ["chromium", "webkit"]) {
     assert.deepEqual(writes.map(({ tag, input }) => [tag, input.contains_spoilers]), [
       ["POST feed_posts", true], ["POST feed_post_comments", true],
     ]);
-    assert.equal(page.qa.writes.some(({ tag }) => tag === "POST feed_post_comment_notifications"), false);
+    const notices = page.qa.writes.filter(({ tag }) => tag === "POST feed_post_comment_notifications");
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].input.comment_id, page.qa.titleReplies[0].id);
+    assert.notEqual(notices[0].input.actor_user_id, notices[0].input.recipient_user_id);
+    assert.equal("body" in notices[0].input, false);
   });
 }

@@ -57,13 +57,15 @@ type CommentNotificationRow = {
   feed_posts:
     | {
         body: string;
-        post_type: "rating" | "recommendation" | "watchlist";
+        post_type: CommentInboxNotification["postType"];
+        discussion_tmdb_id: number | null;
         tmdb_id: number | null;
         media_type: MediaType | null;
       }
     | {
         body: string;
-        post_type: "rating" | "recommendation" | "watchlist";
+        post_type: CommentInboxNotification["postType"];
+        discussion_tmdb_id: number | null;
         tmdb_id: number | null;
         media_type: MediaType | null;
       }[]
@@ -151,6 +153,7 @@ async function hydrateItem(row: RecommendationMessageRow) {
 
 async function hydrateNotificationItem(row: CommentNotificationRow) {
   const post = extractNested(row.feed_posts);
+  if (post?.post_type === "rating" || post?.post_type === "discussion") return null;
   if (!post?.tmdb_id || !post.media_type) {
     return null;
   }
@@ -412,16 +415,16 @@ export async function fetchUnreadInboxCount(userId: string): Promise<number> {
     (commentResult.error ? 0 : commentResult.count ?? 0);
 }
 
-export async function fetchCommentNotifications(userId: string): Promise<CommentInboxNotification[]> {
+const NOTICE_COLUMNS = "id, comment_id, post_id, actor_user_id, recipient_user_id, created_at, read_at, deleted_at, feed_post_comments(body), feed_posts(body, post_type, tmdb_id, discussion_tmdb_id, media_type)";
+
+export async function fetchCommentNotifications(userId: string, targetId?: string): Promise<CommentInboxNotification[]> {
   if (!supabase) {
     return [];
   }
 
   const { data, error } = await supabase
     .from("feed_post_comment_notifications")
-    .select(
-      "id, comment_id, post_id, actor_user_id, recipient_user_id, created_at, read_at, deleted_at, feed_post_comments(body), feed_posts(body, post_type, tmdb_id, media_type)"
-    )
+    .select(NOTICE_COLUMNS)
     .eq("recipient_user_id", userId)
     .is("deleted_at", null)
     .order("created_at", { ascending: false })
@@ -442,7 +445,7 @@ export async function fetchCommentNotifications(userId: string): Promise<Comment
   for (let offset = 0; ; offset += pageSize) {
     const page = await supabase
       .from("feed_post_comment_notifications")
-      .select("id, comment_id, post_id, actor_user_id, recipient_user_id, created_at, read_at, deleted_at, feed_post_comments(body), feed_posts(body, post_type, tmdb_id, media_type)")
+      .select(NOTICE_COLUMNS)
       .eq("recipient_user_id", userId)
       .is("read_at", null)
       .is("deleted_at", null)
@@ -454,7 +457,14 @@ export async function fetchCommentNotifications(userId: string): Promise<Comment
     if ((page.data?.length ?? 0) < pageSize) break;
   }
 
-  const rows = [...new Map([...((data ?? []) as CommentNotificationRow[]), ...unreadRows].map((row) => [row.id, row])).values()]
+  const collected = [...((data ?? []) as CommentNotificationRow[]), ...unreadRows];
+  if (targetId && !collected.some((row) => row.id === targetId)) {
+    const target = await supabase.from("feed_post_comment_notifications").select(NOTICE_COLUMNS)
+      .eq("id", targetId).eq("recipient_user_id", userId).is("deleted_at", null).maybeSingle();
+    if (target.error) throw target.error;
+    if (target.data) collected.push(target.data as CommentNotificationRow);
+  }
+  const rows = [...new Map(collected.map((row) => [row.id, row])).values()]
     .sort((left, right) => right.created_at.localeCompare(left.created_at));
   const [profiles, items] = await Promise.all([
     listProfiles(),
@@ -465,19 +475,24 @@ export async function fetchCommentNotifications(userId: string): Promise<Comment
   return rows.map((row, index) => {
     const comment = extractNested(row.feed_post_comments);
     const post = extractNested(row.feed_posts);
+    const titleId = post?.post_type === "discussion" ? post.discussion_tmdb_id :
+      post?.post_type === "rating" ? post.tmdb_id : null;
+    const conversation = titleId && post?.media_type
+      ? { id: titleId, mediaType: post.media_type, title: "Conversación" } : undefined;
 
     return {
+      conversation,
       id: row.id,
       commentId: row.comment_id,
       postId: row.post_id,
       actorId: row.actor_user_id,
       recipientId: row.recipient_user_id,
       actorProfile: profileMap.get(row.actor_user_id) ?? null,
-      body: comment?.body ?? "",
+      body: conversation ? (post?.post_type === "discussion" ? "Respondió a tu charla" : "Respondió a tu reseña") : comment?.body ?? "",
       createdAt: row.created_at,
       createdAtLabel: formatRelativeLabel(row.created_at),
       readAt: row.read_at,
-      postBody: post?.body ?? "",
+      postBody: conversation ? "" : post?.body ?? "",
       postType: post?.post_type ?? "recommendation",
       item: items[index]
     };

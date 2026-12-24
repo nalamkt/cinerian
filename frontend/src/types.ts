@@ -175,6 +175,7 @@ export type EpisodeSummary = {
 };
 
 export type EpisodeReference = {
+  summary?: EpisodeSummary | null;
   showId: number;
   showTitle: string;
   seasonNumber: number;
@@ -273,6 +274,7 @@ export type CommentInboxNotification = {
   readAt?: string | null;
   postBody: string;
   postType: FeedEntry["type"];
+  conversation?: { id: number; mediaType: MediaType; title: string };
   item: DiscoveryItem | null;
 };
 
