@@ -39,7 +39,8 @@ type RecommendationReplyRow = {
 
 type CommentNotificationRow = {
   id: string;
-  comment_id: string;
+  comment_id: string | null;
+  is_mention?: boolean;
   post_id: string;
   actor_user_id: string;
   recipient_user_id: string;
@@ -417,55 +418,30 @@ export async function fetchUnreadInboxCount(userId: string): Promise<number> {
     (commentResult.error ? 0 : commentResult.count ?? 0);
 }
 
-const NOTICE_COLUMNS = "id, comment_id, post_id, actor_user_id, recipient_user_id, created_at, read_at, deleted_at, feed_post_comments(body, reply_to_comment_id), feed_posts(body, post_type, tmdb_id, discussion_tmdb_id, media_type)";
+const NOTICE_COLUMNS = "id, is_mention, comment_id, post_id, actor_user_id, recipient_user_id, created_at, read_at, deleted_at, feed_post_comments(body, reply_to_comment_id), feed_posts(body, post_type, tmdb_id, discussion_tmdb_id, media_type)";
 
 export async function fetchCommentNotifications(userId: string, targetId?: string): Promise<CommentInboxNotification[]> {
   if (!supabase) {
     return [];
   }
 
-  const { data, error } = await supabase
-    .from("feed_post_comment_notifications")
-    .select(NOTICE_COLUMNS)
-    .eq("recipient_user_id", userId)
-    .is("deleted_at", null)
-    .order("created_at", { ascending: false })
-    .limit(60);
-
-  if (error) {
-    if (isMissingCommentNotificationTable(error)) {
-      return [];
-    }
-
-    throw error;
-  }
-
-  // El contador incluye todos los no leídos; no dejarlos invisibles cuando
-  // hay más de 60 avisos históricos recientes.
-  const unreadRows: CommentNotificationRow[] = [];
+  // The bell only needs unread notices; a push may target an older, read one.
+  const collected: CommentNotificationRow[] = [];
   const pageSize = 200;
   for (let offset = 0; ; offset += pageSize) {
-    const page = await supabase
-      .from("feed_post_comment_notifications")
-      .select(NOTICE_COLUMNS)
-      .eq("recipient_user_id", userId)
-      .is("read_at", null)
-      .is("deleted_at", null)
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
+    const query = supabase.from("feed_post_comment_notifications").select(NOTICE_COLUMNS)
+      .eq("recipient_user_id", userId).is("deleted_at", null);
+    const page = await (targetId ? query.eq("id", targetId) : query.is("read_at", null))
+      .order("created_at", { ascending: false }).order("id", { ascending: false })
       .range(offset, offset + pageSize - 1);
-    if (page.error) throw page.error;
-    unreadRows.push(...((page.data ?? []) as CommentNotificationRow[]));
-    if ((page.data?.length ?? 0) < pageSize) break;
+    if (page.error) {
+      if (isMissingCommentNotificationTable(page.error)) return [];
+      throw page.error;
+    }
+    collected.push(...((page.data ?? []) as CommentNotificationRow[]));
+    if (targetId || (page.data?.length ?? 0) < pageSize) break;
   }
-
-  const collected = [...((data ?? []) as CommentNotificationRow[]), ...unreadRows];
-  if (targetId && !collected.some((row) => row.id === targetId)) {
-    const target = await supabase.from("feed_post_comment_notifications").select(NOTICE_COLUMNS)
-      .eq("id", targetId).eq("recipient_user_id", userId).is("deleted_at", null).maybeSingle();
-    if (target.error) throw target.error;
-    if (target.data) collected.push(target.data as CommentNotificationRow);
-  }
+  if (!collected.length) return [];
   const rows = [...new Map(collected.map((row) => [row.id, row])).values()]
     .sort((left, right) => right.created_at.localeCompare(left.created_at));
   const [profiles, items] = await Promise.all([
@@ -485,12 +461,13 @@ export async function fetchCommentNotifications(userId: string, targetId?: strin
     return {
       conversation,
       id: row.id,
-      commentId: row.comment_id,
+      commentId: row.comment_id ?? row.post_id,
+      isMention: row.is_mention,
       postId: row.post_id,
       actorId: row.actor_user_id,
       recipientId: row.recipient_user_id,
       actorProfile: profileMap.get(row.actor_user_id) ?? null,
-      body: conversation ? (comment?.reply_to_comment_id ? "Respondió a tu comentario" :
+      body: row.is_mention ? "Ver conversación" : conversation ? (comment?.reply_to_comment_id ? "Respondió a tu comentario" :
         post?.post_type === "discussion" ? "Respondió a tu charla" : "Respondió a tu reseña") : comment?.body ?? "",
       createdAt: row.created_at,
       createdAtLabel: formatRelativeLabel(row.created_at),

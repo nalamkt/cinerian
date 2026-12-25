@@ -37,8 +37,29 @@
 
 .title-conversation__form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
+
+.title-conversation__mentions {
+  display: grid;
+  max-height: min(28dvh, 190px);
+  overflow: auto;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.title-conversation__mentions button {
+  text-align: left;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.title-conversation__mentions strong { color: var(--accent); }
+.title-conversation__mentions button:is(:hover, :focus-visible) { background: var(--accent-soft); }
 
 .title-conversation__form textarea {
   box-sizing: border-box;
@@ -62,6 +83,8 @@
 }
 
 .title-conversation__checkbox input {
+  width: 20px;
+  flex: 0 0 20px;
   accent-color: var(--accent);
 }
 

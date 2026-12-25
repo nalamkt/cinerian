@@ -71,6 +71,26 @@ export async function fetchTitleReplies(postId: string) {
 
 export const TITLE_MESSAGE_LIMIT = 2000;
 
+export async function findMentionProfiles(term: string, userId: string, signal: AbortSignal) {
+  if (!supabase || !/^[\p{L}\p{N}_.-]*$/u.test(term)) return [];
+  let query = supabase.from("public_profiles").select("id,username,display_name")
+    .neq("id", userId).order("username").limit(5);
+  if (term) {
+    const prefix = term.replace(/_/g, "\\_");
+    query = query.or(`username.ilike."${prefix}*",display_name.ilike."${prefix}*"`);
+  }
+  const { data, error } = await query.abortSignal(signal);
+  if (error) throw error;
+  return (data ?? []) as { id: string; username: string; display_name: string }[];
+}
+
+function notifyMentions(body: string, source: "post" | "comment", id: string) {
+  if (id && body.includes("@")) {
+    void queueInboxPushNotification({ type: "title_mentions", source, id })
+      .catch(() => console.warn("[push] No se pudieron notificar las menciones."));
+  }
+}
+
 type TitleMessage = { userId: string; body: string; containsSpoilers: boolean };
 
 function titleMessage(input: TitleMessage) {
@@ -81,13 +101,14 @@ function titleMessage(input: TitleMessage) {
 
 export async function createTitleDiscussion(input: TitleMessage & { item: { id: number; mediaType: MediaType } }) {
   if (!supabase) throw new Error("No se pudo conectar.");
-  const { error } = await supabase.from("feed_posts").insert({
+  const { data, error } = await supabase.from("feed_posts").insert({
     ...titleMessage(input),
     post_type: "discussion",
     discussion_tmdb_id: input.item.id,
     media_type: input.item.mediaType
-  });
+  }).select("id").single();
   if (error) throw error;
+  notifyMentions(input.body, "post", data.id);
 }
 
 export async function createTitleReply(input: TitleMessage & { postId: string; authorId?: string; replyTo?: string }) {
@@ -96,6 +117,7 @@ export async function createTitleReply(input: TitleMessage & { postId: string; a
     ...titleMessage(input), post_id: input.postId, reply_to_comment_id: input.replyTo
   }).select("id").single();
   if (error) throw error;
+  notifyMentions(input.body, "comment", data.id);
   if (!input.authorId || input.authorId === input.userId) return;
 
   // The reply is committed. A failed notification must never prompt a second submission.

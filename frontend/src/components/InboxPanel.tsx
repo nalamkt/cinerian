@@ -4,7 +4,6 @@ import { deleteFeedComment, fetchFeedComments } from "../lib/feed";
 import {
   createReplyRequestKey,
   deleteInboxMessage,
-  deleteCommentNotification,
   deleteRecommendationReply,
   editRecommendationNote,
   editRecommendationReply,
@@ -22,8 +21,7 @@ import { useMediaDetails } from "./MediaDetailsModal";
 import { ModalBackdrop } from "./ModalBackdrop";
 import { LoadingState } from "./LoadingState";
 import { useVisualViewportFrame } from "../hooks/useVisualViewportFrame";
-import { InboxCategoryTabs, InboxCommentList } from "./InboxActivity";
-import { activityTargetCategory, type ActivityTarget } from "../lib/activity";
+import type { ActivityTarget } from "../lib/activity";
 import { isImeConfirmingEnter } from "../lib/ime";
 import type {
   CommentInboxNotification,
@@ -160,17 +158,13 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget, 
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(max-width: 900px)").matches : false
   );
-  const [category, setCategory] = useState<"recommendations" | "comments">("recommendations");
   const [received, setReceived] = useState<RecommendationMessage[]>([]);
   const [sent, setSent] = useState<RecommendationMessage[]>([]);
-  const [commentNotifications, setCommentNotifications] = useState<CommentInboxNotification[]>([]);
-  const [isCommentsLoading, setIsCommentsLoading] = useState(false);
   const [commentsError, setCommentsError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingMessageId, setPendingMessageId] = useState<string | null>(null);
   const [activeMessageId, setActiveMessageId] = useState<string | null>(null);
-  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, ReplyDraft>>({});
   const inFlightReplies = useRef(new Set<string>());
   const [isThreadMenuOpen, setIsThreadMenuOpen] = useState(false);
@@ -188,10 +182,8 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget, 
   const [isThreadSwipeAnimating, setIsThreadSwipeAnimating] = useState(false);
   const [postPreviewNotification, setPostPreviewNotification] = useState<CommentInboxNotification | null>(null);
   const manuallyUnreadReplyMessageIds = useRef(new Set<string>());
-  const manuallyUnreadCommentIds = useRef(new Set<string>());
   const handledOpenTargetRef = useRef<typeof openTarget>(null);
-  const requested = openTarget ?? handledOpenTargetRef.current;
-  const noticeId = requested?.target.kind === "comment" ? requested.target.id : undefined;
+  const noticeId = openTarget?.target.kind === "comment" ? openTarget.target.id : undefined;
   const swipeRef = useRef<{
     id: string | null;
     startX: number;
@@ -300,36 +292,35 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget, 
   }, [userId]);
 
   useEffect(() => {
-    if (category !== "comments") return;
-    let isMounted = true;
-    let requestNumber = 0;
-    async function loadComments(silent = false) {
-      const request = ++requestNumber;
-      if (!silent) setIsCommentsLoading(true);
-      try {
-        const notifications = await fetchCommentNotifications(userId, noticeId);
-        if (isMounted && request === requestNumber) {
-          setCommentNotifications(notifications);
-          setCommentsError(noticeId && !notifications.some((entry) => entry.id === noticeId)
-            ? "Este aviso ya no está disponible." : null);
+    if (!active || !noticeId || !openTarget || handledOpenTargetRef.current === openTarget) return;
+    let cancelled = false;
+    setCommentsError(null);
+    void fetchCommentNotifications(userId, noticeId).then(([notice]) => {
+      if (cancelled) return;
+      if (!notice) {
+        setCommentsError("Este aviso ya no está disponible.");
+      } else {
+        setActiveMessageId(null);
+        if (notice.conversation) {
+          openMediaDetails({
+            ...notice.conversation,
+            thread: { postId: notice.postId, commentId: notice.commentId }
+          });
+        } else {
+          setPostPreviewNotification(notice);
         }
-      } catch {
-        if (isMounted && request === requestNumber) setCommentsError("No pude cargar los comentarios. Volvé a intentarlo más tarde.");
-      } finally {
-        if (isMounted && request === requestNumber) setIsCommentsLoading(false);
+        if (!notice.readAt) {
+          void setCommentNotificationReadState({ notificationId: notice.id, userId, read: true })
+            .catch(() => setCommentsError("No pude marcar el aviso como leído."));
+        }
       }
-    }
-    function handleUpdate(event: Event) {
-      const detail = (event as CustomEvent<{ userId?: string }>).detail;
-      if (!detail?.userId || detail.userId === userId) void loadComments(true);
-    }
-    void loadComments();
-    window.addEventListener(INBOX_UPDATED_EVENT, handleUpdate as EventListener);
-    return () => {
-      isMounted = false;
-      window.removeEventListener(INBOX_UPDATED_EVENT, handleUpdate as EventListener);
-    };
-  }, [category, userId, noticeId]);
+      handledOpenTargetRef.current = openTarget;
+      onTargetHandled?.();
+    }).catch(() => {
+      if (!cancelled) setCommentsError("No pude abrir el aviso. Volvé a intentarlo desde Actividad.");
+    });
+    return () => { cancelled = true; };
+  }, [active, userId, noticeId, openTarget]);
 
   const visibleMessages = useMemo(() => {
     const byId = new Map<string, RecommendationMessage>();
@@ -347,10 +338,7 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget, 
     [activeMessageId, visibleMessages]
   );
 
-  const activeComment = useMemo(
-    () => commentNotifications.find((notification) => notification.id === activeCommentId) ?? null,
-    [activeCommentId, commentNotifications]
-  );
+  const activeComment = postPreviewNotification;
 
   const normalizedSearchQuery = searchQuery.trim().toLowerCase();
 
@@ -422,29 +410,15 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget, 
     return [...groups.values()];
   }, [filteredMessages, groupByFriend, userId]);
 
-  const isShowingMobileThread = active && isMobile && category === "recommendations" && Boolean(activeMessage);
+  const isShowingMobileThread = active && isMobile && Boolean(activeMessage);
 
   useEffect(() => {
-    if (category !== "recommendations") {
-      return;
-    }
-
     // Un filtro puede ocultar la conversación seleccionada (por ejemplo, al
     // marcarla como leída), pero no debe cerrar el detalle mientras exista.
     if (activeMessageId && !visibleMessages.some((message) => message.id === activeMessageId)) {
       setActiveMessageId(null);
     }
-  }, [activeMessageId, category, visibleMessages]);
-
-  useEffect(() => {
-    if (category !== "comments") {
-      return;
-    }
-
-    if (activeCommentId && !commentNotifications.some((notification) => notification.id === activeCommentId)) {
-      setActiveCommentId(null);
-    }
-  }, [activeCommentId, category, commentNotifications]);
+  }, [activeMessageId, visibleMessages]);
 
   useEffect(() => {
     setIsThreadMenuOpen(false);
@@ -470,10 +444,6 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget, 
   useEffect(() => {
     manuallyUnreadReplyMessageIds.current.clear();
   }, [activeMessageId]);
-
-  useEffect(() => {
-    manuallyUnreadCommentIds.current.clear();
-  }, [activeCommentId]);
 
   useEffect(() => {
     if (!activeMessage) {
@@ -514,63 +484,22 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget, 
   }, [activeComment?.id, activeComment?.postId]);
 
   useEffect(() => {
-    if (
-      activeComment &&
-      !activeComment.readAt &&
-      !manuallyUnreadCommentIds.current.has(activeComment.id)
-    ) {
-      void handleSetCommentReadState(activeComment, true);
-    }
-  }, [activeComment]);
-
-  useEffect(() => {
     setActiveMessageId(null);
-    setActiveCommentId(null);
-  }, [category, isMobile]);
+  }, [isMobile]);
 
   useEffect(() => {
-    if (!active || !openTarget || handledOpenTargetRef.current === openTarget) return;
-    const targetCategory = activityTargetCategory(openTarget.target);
-    if (category !== targetCategory) {
-      setCategory(targetCategory);
-      return;
-    }
-    if (openTarget.target.kind === "message") {
-      if (!visibleMessages.some((message) => message.id === openTarget.target.id)) return;
-      setUnreadOnly(false);
-      setSearchQuery("");
-      setActiveMessageId(openTarget.target.id);
-    } else {
-      const comment = commentNotifications.find((item) => item.id === openTarget.target.id);
-      if (!comment) return;
-      setSearchQuery("");
-      openComment(comment);
-    }
-    handledOpenTargetRef.current = openTarget;
-    if (openTarget.target.kind === "comment") onTargetHandled?.();
-  }, [active, category, commentNotifications, openTarget, visibleMessages]);
-
-  function openComment(notification: CommentInboxNotification) {
-    if (notification.conversation) {
-      openMediaDetails({
-        ...notification.conversation,
-        thread: { postId: notification.postId, commentId: notification.commentId }
-      });
-      if (!notification.readAt) void handleSetCommentReadState(notification, true);
-      return;
-    }
-    setActiveCommentId(notification.id);
-    setPostPreviewNotification(notification);
-  }
-
-  useEffect(() => {
+    if (!active || !openTarget || handledOpenTargetRef.current === openTarget || openTarget.target.kind !== "message") return;
+    if (!visibleMessages.some((message) => message.id === openTarget.target.id)) return;
+    setUnreadOnly(false);
     setSearchQuery("");
-  }, [category]);
+    setActiveMessageId(openTarget.target.id);
+    handledOpenTargetRef.current = openTarget;
+  }, [active, openTarget, visibleMessages]);
 
   useEffect(() => {
     setSwipedMessageId(null);
     setSwipeOffset(0);
-  }, [activeMessageId, category, isMobile]);
+  }, [activeMessageId, isMobile]);
 
   useEffect(() => {
     if (!isShowingMobileThread) {
@@ -811,7 +740,6 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget, 
     setThreadSwipeOffset(0);
     setIsThreadSwipeAnimating(false);
     setActiveMessageId(null);
-    setActiveCommentId(null);
   }
 
   function beginThreadSwipe(clientX: number, clientY: number) {
@@ -889,48 +817,6 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget, 
     window.setTimeout(() => {
       setIsThreadSwipeAnimating(false);
     }, 180);
-  }
-
-  async function handleSetCommentReadState(notification: CommentInboxNotification, read: boolean) {
-    try {
-      setPendingMessageId(notification.id);
-      if (!read) {
-        manuallyUnreadCommentIds.current.add(notification.id);
-      }
-      await setCommentNotificationReadState({
-        notificationId: notification.id,
-        userId,
-        read
-      });
-      setCommentNotifications((current) =>
-        current.map((entry) =>
-          entry.id === notification.id
-            ? {
-                ...entry,
-                readAt: read ? new Date().toISOString() : null
-              }
-            : entry
-        )
-      );
-    } catch {
-      manuallyUnreadCommentIds.current.delete(notification.id);
-      setErrorMessage("No pude cambiar el estado del comentario.");
-    } finally {
-      setPendingMessageId(null);
-    }
-  }
-
-  async function handleDismissComment(notification: CommentInboxNotification) {
-    try {
-      setPendingMessageId(notification.id);
-      await deleteCommentNotification({ notificationId: notification.id, userId });
-      setCommentNotifications((current) => current.filter((item) => item.id !== notification.id));
-      setPostPreviewNotification((current) => current?.id === notification.id ? null : current);
-    } catch {
-      setCommentsError("No pude descartar este aviso.");
-    } finally {
-      setPendingMessageId(null);
-    }
   }
 
   async function handleReplySubmit(message: RecommendationMessage, body: string) {
@@ -1563,30 +1449,8 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget, 
     <>
       <section className={`feed-shell inbox-shell ${isShowingMobileThread ? "is-thread-open-mobile" : ""}`}>
       <div className="feed-main inbox-main">
-        <InboxCategoryTabs
-          category={category}
-          recommendationCount={unreadCount}
-          commentCount={commentNotifications.filter((item) => !item.readAt).length}
-          onChange={setCategory}
-        />
-        <div className={`inbox-body ${isShowingMobileThread ? "is-mobile-thread-open" : ""} ${category === "comments" ? "inbox-body--comments" : ""}`}>
-          {category === "comments" ? (
-            <>
-              {commentsError ? <div className="timeline-empty" role="alert">{commentsError}</div> : null}
-              {isCommentsLoading && !commentNotifications.length ? <LoadingState label="Cargando comentarios..." /> : null}
-              {(!isCommentsLoading || commentNotifications.length > 0) && (!commentsError || commentNotifications.length > 0) ? (
-                <InboxCommentList
-                  notifications={commentNotifications}
-                  query={searchQuery}
-                  onQueryChange={setSearchQuery}
-                  pendingId={pendingMessageId}
-                  onOpen={openComment}
-                  onToggleRead={(notification) => void handleSetCommentReadState(notification, !notification.readAt)}
-                  onDismiss={(notification) => void handleDismissComment(notification)}
-                />
-              ) : null}
-            </>
-          ) : <>
+        <div className={`inbox-body ${isShowingMobileThread ? "is-mobile-thread-open" : ""}`}>
+          {commentsError ? <div className="timeline-empty" role="alert">{commentsError}</div> : null}
           {errorMessage ? <div className="timeline-empty">{errorMessage}</div> : null}
           {isLoading ? (
             <LoadingState
@@ -1705,7 +1569,6 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget, 
               </div>
             )
           ) : null}
-          </>}
         </div>
       </div>
       </section>
@@ -1727,7 +1590,7 @@ export function InboxPanel({ userId, active, onStartRecommendation, openTarget, 
             : []
         }
         userId={userId}
-        onClose={() => { setPostPreviewNotification(null); setActiveCommentId(null); }}
+        onClose={() => setPostPreviewNotification(null)}
         onOpenTitle={openMediaDetails}
         onDeleteComment={(comment) => void handleDeletePostComment(comment)}
       />

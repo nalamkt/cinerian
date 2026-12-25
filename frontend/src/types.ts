@@ -258,6 +258,7 @@ export type RecommendationReply = {
 };
 
 export type CommentInboxNotification = {
+  isMention?: boolean;
   id: string;
   commentId: string;
   postId: string;

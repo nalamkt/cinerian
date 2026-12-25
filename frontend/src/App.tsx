@@ -1134,7 +1134,8 @@ export default function App() {
             <button type="button" className="app-topbar__brand" onClick={() => handleChangeView(accessControl.canAccessView("feed") ? "feed" : "recommendations")} aria-label="Ir a Inicio">
               <CinerianLogo className="app-topbar__brand-logo" />
             </button>
-            <nav className="dock" aria-label="Navegación principal">
+            <nav className="dock" aria-label="Navegación principal"
+              data-starting={!isActiveViewRestored ? "shell" : isDiscoverActive && canDiscover && discoverReadyUserId !== session.user.id ? "discover" : undefined}>
               <div className="dock__items">
                 <div className="dock__nav">
                   {visibleNavigationItems.map((item) => (

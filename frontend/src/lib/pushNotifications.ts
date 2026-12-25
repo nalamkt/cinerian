@@ -7,6 +7,7 @@ const ACTIVITY_HEARTBEAT_INTERVAL_MS = 30 * 60 * 1000;
 const ACTIVITY_STORAGE_PREFIX = "cinerian:notification-activity:";
 
 type InboxPushEvent =
+  | { type: "title_mentions"; source: "post" | "comment"; id: string }
   | { type: "title_reply"; commentId: string }
   | { type: "recommendation"; messageId: string }
   | { type: "reply"; replyId: string };

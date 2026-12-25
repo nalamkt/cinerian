@@ -385,7 +385,7 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
             const record = { ...input, id: crypto.randomUUID(), created_at: new Date().toISOString() };
             if (key === "feed_posts") f.titlePosts.unshift(record);
             else f.titleReplies.push(record);
-            if (key === "feed_post_comments") return json({ id: record.id });
+            return json({ id: record.id });
           }
           if (key === "media_reactions") {
             if (method === "DELETE") {
@@ -479,7 +479,7 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
         if (key === "public_profiles") {
           rows = profiles.filter(
             (a) =>
-              (!q.has("id") || q.get("id").includes(a.id)) &&
+              (!q.has("id") || (q.get("id").startsWith("neq.") ? q.get("id") !== "neq." + a.id : q.get("id").includes(a.id))) &&
               (!q.has("username") || q.get("username").includes(a.username)),
           );
         }
@@ -582,10 +582,10 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
             Array.from({ length: 8 }, (_, index) => ({ season_number, episode_number: index + 1 })));
         if (opt.notice && key === "feed_post_comment_notifications") {
           rows = opt.oldNotice && !q.has("id") ? [] : [{
-            id: uid(5), post_id: uid(7), comment_id: uid(6), recipient_user_id: me, actor_user_id: uid(2),
+            id: uid(5), post_id: uid(7), comment_id: opt.mention ? null : uid(6), is_mention: !!opt.mention, recipient_user_id: me, actor_user_id: uid(2),
             created_at: now, read_at: opt.oldNotice ? now : null, deleted_at: null,
             feed_posts: { post_type: "discussion", discussion_tmdb_id: 41, media_type: "tv", body: "Mi charla" },
-            feed_post_comments: { body: "Secreto del final" }
+            feed_post_comments: opt.mention ? null : { body: "Secreto del final" }
           }];
         }
         if (opt.titleConversation && key === "feed_posts" && q.get("select")?.includes("discussion_tmdb_id")) {
@@ -594,6 +594,7 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
             post_type: "rating", tmdb_id: 41, media_type: "tv", created_at: "2025-01-01T12:00:00Z",
           };
           if (opt.notice) Object.assign(review, { user_id: me, post_type: "discussion", body: "Mi charla", discussion_tmdb_id: 41 });
+          if (opt.mention) Object.assign(review, { user_id: uid(2), body: "Hola @ana", contains_spoilers: true });
           rows = (opt.oldNotice && !q.has("id") ? [] : [...f.titlePosts, review]).filter((row) =>
             q.get("media_type") === "eq." + row.media_type &&
             q.get("or")?.includes("eq." + (row.discussion_tmdb_id ?? row.tmdb_id))

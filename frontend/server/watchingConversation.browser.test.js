@@ -152,16 +152,75 @@ for (const engine of ["chromium", "webkit"]) {
     assert.equal(await page.getByText("Secreto del final").count(), 0);
     await button(thread, "Contiene spoilers · Mostrar").click();
     await show(thread.getByText("Secreto del final"));
-    await button(page, "Volver").click();
-    await button(page, "Ver conversación").click();
-    await show(thread);
-    assert.equal(await page.getByText("Secreto del final").count(), 0);
     await button(thread, "Responder").click();
     await page.getByRole("textbox", { name: /Respuesta a/ }).fill("Mi respuesta directa");
     await button(page, "Publicar respuesta").click();
     await show(page.getByText("Mi respuesta directa"));
     assert.equal(page.qa.titleReplies.at(-1).reply_to_comment_id, page.qa.titleReplies[0].id);
     assert.equal(page.qa.writes.filter(({ tag }) => tag === "POST feed_post_comment_notifications").length, 0);
+    await button(page, "Volver").click();
+    await show(page.getByPlaceholder("Buscar conversaciones"));
+    assert.equal(await page.locator(".inbox-shell").getByText(/^(Comentarios|Conversaciones)$/).count(), 0);
+    assert.equal(await page.getByPlaceholder("Buscar comentarios").count(), 0);
+  });
+
+  test(`Menciones por @usuario en la ficha (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 390, 844, "watching", "ok", { titleConversation: true });
+    await button(page, "Horizonte").click();
+    await button(page, "Iniciar una charla").click();
+    const topic = page.getByRole("textbox", { name: /Qué querés conversar/ });
+    await topic.fill("Hola @leo");
+    await show(page.getByRole("group", { name: "Mencionar a alguien" }));
+    assert.equal(await page.locator(".title-conversation__mentions").getByText("@ana").count(), 0);
+    await page.getByRole("button", { name: /@leotorres Leo Torres/ }).click();
+    assert.equal(await topic.inputValue(), "Hola @leotorres ");
+    await button(page, "Publicar charla").click();
+    await show(page.getByText("Charla publicada."));
+    assert.equal(page.qa.titlePosts[0].body, "Hola @leotorres");
+  });
+
+  test(`Una mención desde Actividad abre la charla sin exponer el spoiler (${engine})`, { skip: !playwright }, async t => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 390, 844, "watching", "ok", { titleConversation: true, notice: true, mention: true });
+    await page.getByRole("button", { name: /Abrir actividad/ }).click();
+    const event = page.getByRole("button", { name: /te mencionó en una conversación/ });
+    await show(event);
+    assert.doesNotMatch(await event.innerText(), /Hola @ana/);
+    await event.click();
+    const conversation = page.getByRole("region", { name: "Conversación" });
+    await show(conversation);
+    assert.equal(await conversation.getByText("Hola @ana").count(), 0);
+    await button(conversation, "Contiene spoilers · Mostrar").click();
+    await show(conversation.getByText("Hola @ana"));
+  });
+
+  test(`Dock al ras al cargar Descubrí y al regresar de Buscar (${engine})`, { skip: !playwright }, async t => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 402, 874, "recommendations", "ok", { delay: 0, sbDelay: 180 });
+    const dock = page.locator(".dock");
+    await show(page.locator(".discover-loading-gate"));
+    assert.equal(await dock.isVisible(), false);
+    const check = async () => {
+      await show(dock);
+      const offsets = await dock.evaluate(async nav => {
+        const samples = [];
+        for (let i = 0; i < 12; i++) {
+          await new Promise(requestAnimationFrame);
+          samples.push(innerHeight - nav.getBoundingClientRect().bottom);
+        }
+        return samples;
+      });
+      assert.ok(offsets.every(value => Math.abs(value) < 1), JSON.stringify(offsets));
+    };
+    await check();
+    await button(page, "Abrir búsqueda global").click();
+    await page.locator("#cinerian-global-search").fill("hola");
+    await button(page, "Cerrar").click();
+    await check();
   });
 
   test(`Compartir episodio sin votos: cancelar o copiar el enlace (${engine})`, { skip: !playwright }, async (t) => {

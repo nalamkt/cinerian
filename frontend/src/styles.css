@@ -15061,6 +15061,12 @@ body.discover-mobile-lock.trailer-immersive { overflow: hidden !important; }
   .app-topbar__actions { flex: 0 0 auto; gap: 7px; }
   .app-topbar__search-trigger { display: grid; }
   .app-topbar .dock { bottom: 0; padding: 0; }
+  /* Keep the bottom reservation, but don't paint the dock before the initial view. */
+  .app-topbar .dock[data-starting="shell"],
+  .app-shell--discover:not(:has(.discover)) .dock[data-starting="discover"],
+  .app-shell--discover:has(.discover-loading-gate) .dock[data-starting="discover"] {
+    visibility: hidden;
+  }
   .app-topbar .dock__items { max-width: none; padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)); border-radius: 20px 20px 0 0; }
   .app-topbar .dock__button--mobile-profile { display: grid; }
   .app-topbar .dock__button { min-height: 56px; }

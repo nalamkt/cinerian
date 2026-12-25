@@ -5,6 +5,7 @@ import {
   createTitleReply,
   fetchTitleConversation,
   fetchTitleReplies,
+  findMentionProfiles,
   TITLE_MESSAGE_LIMIT
 } from "../lib/titleConversation";
 import { deleteFeedComment, deleteFeedPost } from "../lib/feed";
@@ -71,7 +72,8 @@ function SpoilerText({ body, containsSpoilers }: { body: string; containsSpoiler
   );
 }
 
-function Composer({ label, action, onSend, onCancel }: {
+function Composer({ userId, label, action, onSend, onCancel }: {
+  userId: string;
   label: string;
   action: string;
   onSend: (input: Message) => Promise<void>;
@@ -83,10 +85,44 @@ function Composer({ label, action, onSend, onCancel }: {
   const [failed, setFailed] = useState(false);
   const busy = useRef(false);
   const id = useId();
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const [cursor, setCursor] = useState(-1);
+  const [matches, setMatches] = useState<Awaited<ReturnType<typeof findMentionProfiles>>>([]);
+  const [lookupFailed, setLookupFailed] = useState(false);
+  const term = cursor < 0 ? undefined : body.slice(0, cursor).match(/(?:^|[\s(¿¡])@([\p{L}\p{N}_.-]*)$/u)?.[1];
+  const tooMany = new Set(Array.from(body.matchAll(/(?:^|[\s(¿¡])@([\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*)/gu),
+    match => match[1].toLowerCase())).size > 5;
+
+  useEffect(() => {
+    setMatches([]);
+    setLookupFailed(false);
+    if (term === undefined || pending) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void findMentionProfiles(term, userId, controller.signal).then((users) => {
+        if (!controller.signal.aborted) setMatches(users);
+      }).catch(() => {
+        if (!controller.signal.aborted) setLookupFailed(true);
+      });
+    }, 200);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [term, userId, pending]);
+
+  function mention(username: string) {
+    if (term === undefined) return;
+    const suffix = body.slice(cursor).replace(/^[\p{L}\p{N}_.-]*/u, "");
+    const prefix = body.slice(0, cursor - term.length) + username + (/^\s/.test(suffix) ? "" : " ");
+    setBody(prefix + suffix);
+    setCursor(-1);
+    requestAnimationFrame(() => {
+      textarea.current?.focus();
+      textarea.current?.setSelectionRange(prefix.length, prefix.length);
+    });
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!body.trim() || busy.current) return;
+    if (!body.trim() || busy.current || tooMany) return;
     busy.current = true;
     setPending(true);
     setFailed(false);
@@ -103,13 +139,29 @@ function Composer({ label, action, onSend, onCancel }: {
   return (
     <form className="title-conversation__form" onSubmit={(event) => void submit(event)}>
       <label htmlFor={id}>{label}</label>
-      <textarea id={id} rows={3} maxLength={TITLE_MESSAGE_LIMIT} required disabled={pending} value={body} onChange={(event) => setBody(event.target.value)} />
+      <textarea ref={textarea} id={id} rows={3} maxLength={TITLE_MESSAGE_LIMIT} required disabled={pending}
+        placeholder="Escribí @ para mencionar a alguien" value={body}
+        onSelect={event => setCursor(event.currentTarget.selectionStart)}
+        onChange={event => { setBody(event.target.value); setCursor(event.target.selectionStart); }} />
+      {term !== undefined && matches.length ? (
+        <div className="title-conversation__mentions" role="group" aria-label="Mencionar a alguien">
+          {matches.map(person => (
+            <button key={person.id} type="button" onMouseDown={event => event.preventDefault()}
+              disabled={body.length - term.length + person.username.length + 1 > TITLE_MESSAGE_LIMIT}
+              onClick={() => mention(person.username)}>
+              <strong>@{person.username}</strong> {person.display_name}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {lookupFailed ? <small role="status">No pude buscar personas. Podés escribir el @usuario completo.</small> : null}
+      {tooMany ? <small role="alert">Podés mencionar hasta 5 personas. Quitá alguna para publicar.</small> : null}
       <label className="title-conversation__checkbox">
         <input type="checkbox" checked={containsSpoilers} disabled={pending} onChange={(event) => setContainsSpoilers(event.target.checked)} />
         Contiene spoilers
       </label>
       <div className="title-conversation__actions">
-        <button type="submit" className="profile-follow-button" disabled={pending || !body.trim()}>{pending ? "Publicando…" : action}</button>
+        <button type="submit" className="profile-follow-button" disabled={pending || tooMany || !body.trim()}>{pending ? "Publicando…" : action}</button>
         <button type="button" className="profile-share-button" disabled={pending} onClick={onCancel}>Cancelar</button>
       </div>
       {failed ? <p role="alert">No pudimos confirmar la publicación. Tu borrador sigue acá.</p> : null}
@@ -258,7 +310,7 @@ function ConversationThread({ post, userId, enabled, onRemoved, target }: {
               : replies === null && count > 0 ? <p role="status">Cargando respuestas…</p> : null}
             {replying && userId ? (
               <div ref={composerInput}>
-              <Composer label={`Respuesta a ${selected?.author ?? post.author}`} action="Publicar respuesta" onCancel={closeReply}
+              <Composer userId={userId} label={`Respuesta a ${selected?.author ?? post.author}`} action="Publicar respuesta" onCancel={closeReply}
                 onSend={async (input) => {
                   await createTitleReply({ ...input, postId: post.id, authorId: selected?.userId ?? post.userId, replyTo: selected?.id, userId });
                   closeReply();
@@ -315,7 +367,7 @@ export function TitleConversation({ item, userId, reviewRevision, onReviewCount 
         </div>
       ) : null}
       {composing && userId && state.enabled ? (
-        <Composer label="¿Qué querés conversar sobre este título?" action="Publicar charla" onCancel={closeComposer}
+        <Composer userId={userId} label="¿Qué querés conversar sobre este título?" action="Publicar charla" onCancel={closeComposer}
           onSend={async (input) => {
             await createTitleDiscussion({ ...input, item, userId });
             closeComposer();

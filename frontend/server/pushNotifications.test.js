@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { deliverPush, episodesAiringToday, reservePushTest, selectRows, syncSeriesNotifications } from "./pushNotifications.js";
-import { buildTitleReplyPush } from "../api/push/dispatch.js";
+import { buildTitleReplyPush, buildTitleMentionPushes } from "../api/push/dispatch.js";
 import diagnosticsHandler from "../api/push/diagnostics.js";
 
 test("distingue consulta vacía, respuesta inválida y error HTTP de Supabase", async () => {
@@ -164,6 +164,26 @@ test("respuesta directa a otro participante de mi reseña: destino, hilo y priva
   parent.post_id = "thread";
   parent.user_id = testUserId;
   assert.equal(await build(), null);
+});
+
+test("menciones: una entrega por aviso validado sin revelar el texto", async t => {
+  const id = "00000000-0000-4000-8000-000000000003";
+  const post = { user_id: testUserId, post_type: "discussion", discussion_tmdb_id: 41 };
+  t.mock.method(globalThis, "fetch", async url => {
+    const q = new URL(url).searchParams;
+    assert.equal(q.get("is_mention"), "eq.true");
+    assert.equal(q.get("actor_user_id"), "eq." + testUserId);
+    assert.equal(q.get("comment_id"), "is.null");
+    assert.doesNotMatch(q.get("select"), /body/);
+    return Response.json([{ id: "notification", post_id: id, recipient_user_id: otherUserId, feed_posts: post }]);
+  });
+  const build = () => buildTitleMentionPushes(pushConfig, "post", id, testUserId);
+  const [push] = await build();
+  assert.equal(push.targetPath, "/?view=inbox&notice=notification");
+  assert.equal(push.recipientUserId, otherUserId);
+  assert.equal(push.eventKey, (await build())[0].eventKey);
+  post.user_id = otherUserId;
+  assert.deepEqual(await build(), []);
 });
 
 function mockHttpResponse() {

@@ -30,6 +30,12 @@ test("Actividad muestra solo los pendientes reales y ordenados, cada uno con su 
   assert.equal(activityTargetCategory(result[1].target), "recommendations");
 });
 
+test("Actividad lleva una mención a su aviso sin confundirla con una respuesta", () => {
+  const [event] = collectPendingActivity("me", [], [{ ...comment, isMention: true, body: "Ver conversación" }]);
+  assert.match(event.label, /Mauro te mencionó/);
+  assert.deepEqual(event.target, { kind: "comment", id: comment.id });
+});
+
 test("Actividad excluye leídos y avisos de otros usuarios", () => {
   const result = collectPendingActivity("me", [
     { ...message, readAt: "2026-11-13T14:00:00Z", replies: [{ ...message.replies[0], readAt: "2026-11-13T14:00:00Z" }] },
