@@ -1102,6 +1102,12 @@ export default function App() {
       profile={localProfile}
       onProfileUpdated={acceptWatchingChange}
       onOpenUserProfile={handleOpenUserProfile}
+      onOpenMention={(username) => {
+        setIsGlobalSearchOpen(false);
+        setSelectedProfileRoute({ username });
+        window.history.replaceState({}, "", buildSharedProfilePath(username));
+        window.scrollTo(0, 0);
+      }}
     >
       <VisualReadyGate canReveal={isActiveViewRestored} />
       {showWelcomeOnboarding && localProfile ? (

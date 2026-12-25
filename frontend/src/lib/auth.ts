@@ -592,7 +592,8 @@ export async function getProfileById(userId: string): Promise<Profile | null> {
 
 export async function getProfileByUsername(username: string): Promise<Profile | null> {
   if (!supabase) return null;
-  const { data, error } = await supabase.from("public_profiles").select(PUBLIC_PROFILE_SELECT).ilike("username", username).maybeSingle();
+  const exactUsername = username.replace(/[\\%_]/g, "\\$&");
+  const { data, error } = await supabase.from("public_profiles").select(PUBLIC_PROFILE_SELECT).ilike("username", exactUsername).maybeSingle();
   if (error) throw error;
   if (!data) return null;
   const currentUserId = (await supabase.auth.getSession()).data.session?.user.id;

@@ -153,9 +153,11 @@ for (const engine of ["chromium", "webkit"]) {
     await button(thread, "Contiene spoilers · Mostrar").click();
     await show(thread.getByText("Secreto del final"));
     await button(thread, "Responder").click();
-    await page.getByRole("textbox", { name: /Respuesta a/ }).fill("Mi respuesta directa");
+    await page.getByRole("textbox", { name: /Respuesta a/ }).fill("@leotorres, mi respuesta directa. correo@ejemplo.com (@leo.dos).");
     await button(page, "Publicar respuesta").click();
-    await show(page.getByText("Mi respuesta directa"));
+    const replies = page.locator(".title-conversation__replies");
+    await show(replies.getByRole("link", { name: "Ver perfil de @leotorres" }));
+    assert.deepEqual(await replies.getByRole("link").allTextContents(), ["@leotorres", "@leo.dos"]);
     assert.equal(page.qa.titleReplies.at(-1).reply_to_comment_id, page.qa.titleReplies[0].id);
     assert.equal(page.qa.writes.filter(({ tag }) => tag === "POST feed_post_comment_notifications").length, 0);
     await button(page, "Volver").click();
@@ -179,6 +181,15 @@ for (const engine of ["chromium", "webkit"]) {
     await button(page, "Publicar charla").click();
     await show(page.getByText("Charla publicada."));
     assert.equal(page.qa.titlePosts[0].body, "Hola @leotorres");
+    const mention = page.getByRole("link", { name: "Ver perfil de @leotorres" });
+    await show(mention);
+    assert.equal(await mention.evaluate(link => getComputedStyle(link).color), "rgb(252, 195, 95)");
+    const historyLength = await page.evaluate(() => history.length);
+    await mention.click();
+    await page.waitForURL("**/u/leotorres");
+    await show(page.locator(".profile-page-shell .profile-handle").filter({ hasText: "@leotorres" }));
+    assert.equal(await page.locator(".media-modal__panel:visible").count(), 0);
+    assert.equal(await page.evaluate(() => history.length), historyLength);
   });
 
   test(`Una mención desde Actividad abre la charla sin exponer el spoiler (${engine})`, { skip: !playwright }, async t => {
@@ -192,9 +203,10 @@ for (const engine of ["chromium", "webkit"]) {
     await event.click();
     const conversation = page.getByRole("region", { name: "Conversación" });
     await show(conversation);
-    assert.equal(await conversation.getByText("Hola @ana").count(), 0);
+    const link = conversation.getByRole("link", { name: "Ver perfil de @ana" });
+    assert.equal(await link.count(), 0);
     await button(conversation, "Contiene spoilers · Mostrar").click();
-    await show(conversation.getByText("Hola @ana"));
+    await show(link);
   });
 
   test(`Dock al ras al cargar Descubrí y al regresar de Buscar (${engine})`, { skip: !playwright }, async t => {

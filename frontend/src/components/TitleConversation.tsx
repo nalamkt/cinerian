@@ -10,6 +10,8 @@ import {
 } from "../lib/titleConversation";
 import { deleteFeedComment, deleteFeedPost } from "../lib/feed";
 import { parseFeedReview } from "../lib/reviews";
+import { buildSharedProfilePath } from "../lib/profileShare";
+import { useOpenMention } from "./MediaDetailsModal";
 import type { FeedComment, FeedEntry, MediaType } from "../types";
 import { getRatedReactionLabel, RatedReactionIcon } from "./RatedReactionIcon";
 import "./TitleConversation.css";
@@ -58,16 +60,32 @@ function useTitleConversation({ id, mediaType, thread }: Title, userId: string |
   };
 }
 
+function PublishedText({ body }: { body: string }) {
+  const openMention = useOpenMention();
+  // Match complete handles, not email addresses or the punctuation after a name.
+  const parts = body.split(/(^|[\s(¿¡])(@[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)(?=$|[\s,;:!?)¡¿]|\.(?![\p{L}\p{N}_-]))/u);
+  return <p>{parts.map((part, index) => {
+    if (index % 3 !== 2) return part;
+    const username = part.slice(1);
+    return <a key={index} className="title-conversation__mention" href={buildSharedProfilePath(username)}
+      aria-label={`Ver perfil de ${part}`} onClick={event => {
+        if (!openMention || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        event.preventDefault();
+        openMention(username);
+      }}>{part}</a>;
+  })}</p>;
+}
+
 function SpoilerText({ body, containsSpoilers }: { body: string; containsSpoilers?: boolean }) {
   const [revealed, setRevealed] = useState(false);
   const id = useId();
-  if (!containsSpoilers) return <p>{body}</p>;
+  if (!containsSpoilers) return <PublishedText body={body} />;
   return (
     <div className="title-conversation__spoiler">
       <button type="button" className="media-linklike" aria-expanded={revealed} aria-controls={id} onClick={() => setRevealed(!revealed)}>
         {revealed ? "Ocultar spoiler" : "Contiene spoilers · Mostrar"}
       </button>
-      <div id={id} hidden={!revealed}>{revealed ? <p>{body}</p> : null}</div>
+      <div id={id} hidden={!revealed}>{revealed ? <PublishedText body={body} /> : null}</div>
     </div>
   );
 }

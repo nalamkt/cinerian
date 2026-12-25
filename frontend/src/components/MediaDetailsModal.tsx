@@ -33,6 +33,7 @@ import type { EpisodeReference, MediaDetails, DiscoveryItem, TalentSearchItem } 
 export type MediaReference = Pick<DiscoveryItem, "id" | "mediaType" | "title"> & { thread?: { postId: string; commentId?: string } };
 
 type MediaDetailsContextValue = {
+  openMention?: (username: string) => void;
   openMediaDetails: (item: MediaReference) => void;
   openTalentDetails: (item: TalentSearchItem) => void;
   pushMediaDetails: (item: MediaReference) => void;
@@ -1496,8 +1497,10 @@ export function MediaDetailsProvider({
   profile,
   onProfileUpdated,
   onOpenUserProfile,
+  onOpenMention,
   children
 }: {
+  onOpenMention?: (username: string) => void;
   userId?: string;
   profile?: Profile | null;
   onProfileUpdated?: (profile: Profile) => void;
@@ -1531,6 +1534,10 @@ export function MediaDetailsProvider({
     <MediaDetailsContext.Provider
       value={{
         openMediaDetails,
+        openMention: onOpenMention && ((username) => {
+          setDetailStack([]);
+          onOpenMention(username);
+        }),
         openTalentDetails: openRelatedTalent,
         pushMediaDetails: openRelatedMedia,
         isMediaDetailsOpen: detailStack.length > 0
@@ -1638,6 +1645,11 @@ export function SharedMediaLanding({ item }: { item: MediaReference }) {
       />
     </>
   );
+}
+
+// Public title pages outside the signed-in app use the ordinary profile link.
+export function useOpenMention() {
+  return useContext(MediaDetailsContext)?.openMention;
 }
 
 export function useMediaDetails() {

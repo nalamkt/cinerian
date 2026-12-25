@@ -24,6 +24,17 @@
   overflow-wrap: anywhere;
 }
 
+.title-conversation__mention {
+  color: var(--accent);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.title-conversation__mention:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+
 .title-conversation__actions {
   display: flex;
   flex-wrap: wrap;
