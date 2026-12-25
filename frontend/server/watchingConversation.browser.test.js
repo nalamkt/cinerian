@@ -405,6 +405,81 @@ for (const engine of ["chromium", "webkit"]) {
     assert.ok(page.qa.profile.current_watching.some((entry) => entry.tmdbId === 201));
   });
 
+  test(`La reseña y la reacción son independientes (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 390, 844, "watching", "ok", { titleConversation: true });
+    const qa = page.qa;
+    const user_id = "00000000-0000-4000-8000-000000000001";
+    const title = { user_id, media_type: "tv", tmdb_id: 41 };
+    for (const [day, text] of [[2, "Más reciente"], [1, "Más antigua"]]) {
+      qa.titlePosts.push({
+        ...title, id: crypto.randomUUID(), post_type: "rating", created_at: `2025-01-0${day}T12:00:00Z`,
+        body: `Le gusto Horizonte y dijo: "${text}"`,
+      });
+    }
+    await button(page, "Horizonte").click();
+    const conversation = page.getByRole("region", { name: "Conversación" });
+    const old = conversation.getByRole("article").filter({ hasText: "Más antigua" });
+    await show(old);
+    const detail = page.locator(".media-modal__panel:visible").last();
+    await button(detail, "Ya la vi").click();
+    const modal = page.locator("dialog:modal.review-modal__backdrop");
+    await button(modal, "Me encantó").click();
+    await button(modal, "Guardar").click();
+    await show(button(detail, "Me encantó"));
+    assert.equal(qa.writes.some(({ tag }) => tag.endsWith(" feed_posts")), false);
+    const reaction = structuredClone(qa.rx.get("tv:41"));
+    assert.equal(reaction.reaction, "superliked");
+    const writesBefore = qa.writes.length;
+
+    await show(button(old, "Eliminar reseña"));
+    assert.equal(await conversation.getByRole("button", { name: "Eliminar reseña" }).count(), 2);
+    await show(conversation.getByText("El principio fue lo mejor."));
+    await button(old, "Eliminar reseña").click();
+    await show(old.getByText(/Tu valoración y «Ya la vi» se conservan/));
+    await button(old, "Cancelar").click();
+    assert.equal(qa.writes.length, writesBefore);
+    qa.denyReviewRemoval = true;
+    await button(old, "Eliminar reseña").click();
+    await button(old, "Confirmar eliminación").click();
+    await show(old.getByText("No pudimos eliminar la publicación."));
+    qa.denyReviewRemoval = false;
+    await button(old, "Confirmar eliminación").click();
+    await show(conversation.getByText("Reseña eliminada."));
+    await show(conversation.getByText("Más reciente"));
+    await show(button(detail, "Me encantó"));
+    assert.equal(await old.count(), 0);
+    assert.equal(qa.titlePosts.length, 1);
+    assert.deepEqual(qa.rx.get("tv:41"), reaction);
+    assert.equal(qa.writes.slice(writesBefore).some(({ tag }) => tag.endsWith(" media_reactions")), false);
+
+    await button(detail, "Me encantó").click();
+    await show(button(detail, "Ya la vi"));
+    assert.equal(qa.rx.has("tv:41"), false);
+    assert.equal(qa.titlePosts.length, 1);
+    await show(conversation.getByText("Más reciente"));
+  });
+
+  test(`Un fallo al publicar la reseña no revierte la valoración (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 390, 844, "watching", "ok", { titleConversation: true });
+    await button(page, "Horizonte").click();
+    const detail = page.locator(".media-modal__panel:visible").last();
+    await button(detail, "Ya la vi").click();
+    const modal = page.locator("dialog:modal.review-modal__backdrop");
+    await button(modal, "Me gustó").click();
+    await button(modal, "Agregar un comentario").click();
+    await modal.getByRole("textbox").fill("Mi comentario.");
+    page.qa.fail["POST feed_posts"] = 500;
+    await button(modal, "Publicar reseña").click();
+    await show(detail.getByText(/Se guardó tu valoración, pero/));
+    await show(button(detail, "Me gustó"));
+    assert.equal(page.qa.rx.get("tv:41").reaction, "liked");
+    assert.equal(page.qa.titlePosts.length, 0);
+  });
+
   test(`la ficha abre hilos solo bajo demanda y oculta spoilers (${engine})`, { skip: !playwright }, async (t) => {
     const browser = await playwright[engine].launch({ headless: true });
     t.after(() => browser.close());

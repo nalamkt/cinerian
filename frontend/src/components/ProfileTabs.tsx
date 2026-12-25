@@ -26,7 +26,6 @@ import {
   createFeedPost,
   deleteFeedPost,
   fetchUserTextPosts,
-  removeFeedEvent,
   updateFeedPost
 } from "../lib/feed";
 import {
@@ -1176,9 +1175,6 @@ export function ProfileTabs({
           tmdbId: item.id,
           mediaType: item.mediaType
         }).catch(() => setSyncMessage("Se guardó tu valoración, pero no se publicó el comentario."));
-      } else {
-        await removeFeedEvent({ userId, postType: "rating", tmdbId: item.id, mediaType: item.mediaType })
-          .catch(() => setSyncMessage("Se guardó tu valoración, pero no se pudo actualizar Actividad."));
       }
 
       setReviewItem(null);

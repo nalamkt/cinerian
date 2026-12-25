@@ -6,7 +6,7 @@ import { SendRecommendationModal } from "./SendRecommendationModal";
 import { WatchReviewModal } from "./WatchReviewModal";
 import { getRatedReactionLabel, RatedReactionIcon } from "./RatedReactionIcon";
 import { useDiscovery } from "../hooks/useDiscovery";
-import { createFeedPost, removeFeedEvent } from "../lib/feed";
+import { createFeedPost } from "../lib/feed";
 import { listProfiles, type Profile } from "../lib/auth";
 import { DISCOVER_FILTERS_UPDATED_EVENT } from "../lib/discoverFilters";
 import { DISCOVER_GENRES } from "../lib/discoverTaxonomy";
@@ -644,13 +644,6 @@ export function SearchPanel({ userId, query, onQueryChange, isBrowsing, canDisco
           tmdbId: reviewItem.id,
           mediaType: reviewItem.mediaType
         }).catch(() => setSyncMessage("Se guardó tu valoración, pero no se publicó el comentario."));
-      } else {
-        await removeFeedEvent({
-          userId,
-          postType: "rating",
-          tmdbId: reviewItem.id,
-          mediaType: reviewItem.mediaType
-        }).catch(() => setSyncMessage("Se guardó tu valoración, pero no se pudo actualizar Actividad."));
       }
 
       setReviewItem(null);

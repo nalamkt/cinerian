@@ -187,6 +187,46 @@ function Composer({ userId, label, action, onSend, onCancel }: {
   );
 }
 
+function ThreadIcon({ name }: { name: "comment" | "reply" | "expand" | "collapse" | "delete" }) {
+  return (
+    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      {name === "comment" && <path d="M3 6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-6 4zM8 10.5h8M12 6.5v8" />}
+      {name === "reply" && <path d="M9 5 3 11l6 6M3 11h10a8 8 0 0 1 8 8" />}
+      {name === "delete" && <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />}
+      {(name === "expand" || name === "collapse") && <>
+        <path d="M3 6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-6 4z" />
+        <path d={name === "expand" ? "m9 9 3 3 3-3" : "m9 12 3-3 3 3"} />
+      </>}
+    </svg>
+  );
+}
+
+function DeleteAction({ kind, disabled, onConfirm }: {
+  kind: "reseña" | "charla" | "respuesta";
+  disabled: boolean;
+  onConfirm: () => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const label = `Eliminar ${kind}`;
+  if (!confirming) return (
+    <button type="button" className="title-conversation__icon is-delete" disabled={disabled}
+      title={label} aria-label={label} onClick={() => setConfirming(true)}>
+      <ThreadIcon name="delete" />
+    </button>
+  );
+  return (
+    <div className="title-conversation__confirmation" role="group" aria-label={label}>
+      <p>¿Eliminar esta {kind}?{kind !== "respuesta" && " También se borrarán sus respuestas."}
+        {kind === "reseña" && " Tu valoración y «Ya la vi» se conservan."}</p>
+      <div className="title-conversation__actions">
+        <button type="button" className="profile-share-button" disabled={disabled} onClick={onConfirm}>Confirmar eliminación</button>
+        <button type="button" className="media-linklike" disabled={disabled} onClick={() => setConfirming(false)}>Cancelar</button>
+      </div>
+    </div>
+  );
+}
+
 function ConversationThread({ post, userId, enabled, onRemoved, target }: {
   target?: string;
   post: FeedEntry;
@@ -194,7 +234,7 @@ function ConversationThread({ post, userId, enabled, onRemoved, target }: {
   enabled: boolean;
   onRemoved: () => void;
 }) {
-  const [expanded, setExpanded] = useState(Boolean(target));
+  const [expanded, setExpanded] = useState(Boolean(target && (target !== post.id || post.replyCount)));
   const targetRef = useRef<HTMLLIElement>(null);
   const postRef = useRef<HTMLElement>(null);
   const visited = useRef(false);
@@ -210,11 +250,12 @@ function ConversationThread({ post, userId, enabled, onRemoved, target }: {
   const [failed, setFailed] = useState(false);
   const [message, setMessage] = useState("");
   const [removing, setRemoving] = useState(false);
-  const [confirmRemoval, setConfirmRemoval] = useState(false);
   const replyButton = useRef<HTMLButtonElement>(null);
   const id = useId();
   const review = post.type === "rating" ? parseFeedReview(post.body) : null;
   const count = replies?.length ?? post.replyCount ?? 0;
+  const replyLabel = post.userId === userId ? "Comentar" : "Responder";
+  const toggleLabel = expanded ? "Ocultar respuestas" : count === 1 ? "Ver 1 respuesta" : `Ver ${count} respuestas`;
   const authors = new Map(replies?.map(reply => [reply.id, reply.author]));
 
   useEffect(() => {
@@ -282,28 +323,20 @@ function ConversationThread({ post, userId, enabled, onRemoved, target }: {
       <SpoilerText body={review?.quote ?? post.body} containsSpoilers={post.containsSpoilers} />
       {enabled && userId ? (
         <div className="title-conversation__actions">
-          <button ref={replyButton} type="button" className="media-linklike" disabled={!!replying}
+          <button ref={replyButton} type="button" className="title-conversation__icon" disabled={!!replying || removing}
+            aria-label={replyLabel} title={replyLabel}
             onClick={() => { origin.current = null; setExpanded(true); setReplying("post"); }}>
-            {post.userId === userId ? "Comentar" : "Responder"}
+            <ThreadIcon name={post.userId === userId ? "comment" : "reply"} />
           </button>
-          {count || expanded ? (
-            <button type="button" className="media-linklike" aria-expanded={expanded} aria-controls={id}
-              disabled={!!replying} onClick={() => setExpanded(!expanded)}>
-              {expanded ? "Ocultar respuestas" : count === 1 ? "Ver 1 respuesta" : `Ver ${count} respuestas`}
+          {count > 0 ? (
+            <button type="button" className="title-conversation__icon" aria-expanded={expanded} aria-controls={id}
+              title={toggleLabel} aria-label={toggleLabel} disabled={!!replying || removing} onClick={() => setExpanded(!expanded)}>
+              <ThreadIcon name={expanded ? "collapse" : "expand"} />{count}
             </button>
           ) : null}
-          {post.type === "discussion" && post.userId === userId && !confirmRemoval ? (
-            <button type="button" className="media-linklike" onClick={() => setConfirmRemoval(true)}>Eliminar charla</button>
+          {post.userId === userId ? (
+            <DeleteAction kind={review ? "reseña" : "charla"} disabled={removing || !!replying} onConfirm={() => void remove()} />
           ) : null}
-        </div>
-      ) : null}
-      {confirmRemoval ? (
-        <div>
-          <p>Al eliminar la charla también se borran sus respuestas.</p>
-          <div className="title-conversation__actions">
-            <button type="button" className="profile-share-button" disabled={removing} onClick={() => void remove()}>Confirmar eliminación</button>
-            <button type="button" className="media-linklike" disabled={removing} onClick={() => setConfirmRemoval(false)}>Cancelar</button>
-          </div>
         </div>
       ) : null}
       <div id={id} hidden={!expanded}>
@@ -317,10 +350,12 @@ function ConversationThread({ post, userId, enabled, onRemoved, target }: {
                 </div> : null}
                 <SpoilerText body={reply.body} containsSpoilers={reply.containsSpoilers} />
                 {reply.userId === userId ? (
-                  <button type="button" className="media-linklike" disabled={removing} onClick={() => void remove(reply.id)}>Eliminar respuesta</button>
+                  <DeleteAction kind="respuesta" disabled={removing || !!replying} onConfirm={() => void remove(reply.id)} />
                 ) : userId && enabled ? (
-                  <button type="button" className="media-linklike" disabled={!!replying}
-                    onClick={(event) => { origin.current = event.currentTarget; setReplying(reply); }}>Responder</button>
+                  <button type="button" className="title-conversation__icon" disabled={!!replying || removing}
+                    aria-label="Responder" title="Responder" onClick={(event) => { origin.current = event.currentTarget; setReplying(reply); }}>
+                    <ThreadIcon name="reply" />
+                  </button>
                 ) : null}
               </li>
             ))}</ul> : null}
@@ -367,7 +402,7 @@ export function TitleConversation({ item, userId, reviewRevision, onReviewCount 
       if (active) onReviewCount(count);
     }).catch(() => {});
     return () => { active = false; };
-  }, [id, mediaType, userId, reviewRevision, onReviewCount]);
+  }, [id, mediaType, userId, reviewRevision, onReviewCount, removed]);
 
   function closeComposer() {
     setComposing(false);
@@ -402,11 +437,15 @@ export function TitleConversation({ item, userId, reviewRevision, onReviewCount 
       <div className="media-modal__reviews">
         {posts.map((post) => (
           <ConversationThread target={item.thread?.postId === post.id ? item.thread.commentId ?? post.id : undefined} key={post.id} post={post} userId={userId} enabled={state.enabled}
-            onRemoved={() => { setRemoved((previous) => [...previous, post.id]); state.reload(); }}
+            onRemoved={() => {
+              setRemoved((previous) => [...previous, post.id]);
+              setMessage(post.type === "rating" ? "Reseña eliminada." : "Charla eliminada.");
+              state.reload();
+            }}
           />
         ))}
       </div>
-      {item.thread && !state.isLoading && !state.failed && !posts.some((post) => post.id === item.thread?.postId)
+      {item.thread && !removed.includes(item.thread.postId) && !state.isLoading && !state.failed && !posts.some((post) => post.id === item.thread?.postId)
         ? <p role="status">Esta conversación ya no está disponible.</p> : null}
       {state.hasMore && !state.failed ? (
         <button type="button" className="profile-share-button" disabled={state.isLoading} onClick={state.loadMore}>Ver más publicaciones</button>

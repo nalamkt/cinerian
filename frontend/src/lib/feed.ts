@@ -331,29 +331,6 @@ export async function fetchUserTextPosts(userId: string): Promise<FeedEntry[]> {
   return keepLatestMediaEvents((await attachPublicProfiles((data ?? []) as FeedPostRow[])).map(mapFeedRow));
 }
 
-export async function removeFeedEvent(input: {
-  userId: string;
-  postType: FeedEntry["type"];
-  tmdbId: number;
-  mediaType: MediaType;
-}) {
-  if (!supabase) {
-    return;
-  }
-
-  const { error } = await supabase
-    .from("feed_posts")
-    .delete()
-    .eq("user_id", input.userId)
-    .eq("post_type", input.postType)
-    .eq("tmdb_id", input.tmdbId)
-    .eq("media_type", input.mediaType);
-
-  if (error) {
-    throw error;
-  }
-}
-
 export async function fetchUserMediaPosts(userId: string): Promise<FeedEntry[]> {
   if (!supabase) {
     return [];
@@ -391,18 +368,20 @@ export async function updateFeedPost(input: { postId: string; userId: string; bo
 
 export async function deleteFeedPost(input: { postId: string; userId: string }) {
   if (!supabase) {
-    return;
+    throw new Error("No se pudo conectar.");
   }
 
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("feed_posts")
     .delete()
     .eq("id", input.postId)
-    .eq("user_id", input.userId);
+    .eq("user_id", input.userId)
+    .select("id").single();
 
   if (error) {
     throw error;
   }
+  if (data?.id !== input.postId) throw new Error("No se pudo confirmar la eliminación.");
 }
 
 export async function fetchFeedComments(postIds: string[]): Promise<Record<string, FeedComment[]>> {

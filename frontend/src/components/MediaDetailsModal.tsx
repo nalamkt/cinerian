@@ -8,7 +8,7 @@ import { WatchReviewModal } from "./WatchReviewModal";
 import { getRatedReactionLabel, RatedReactionIcon } from "./RatedReactionIcon";
 import { fetchProfileSummaries, changeCurrentWatching, type Profile, type ProfileSummary } from "../lib/auth";
 import { ModalBackdrop } from "./ModalBackdrop";
-import { createFeedPost, removeFeedEvent } from "../lib/feed";
+import { createFeedPost } from "../lib/feed";
 import { fetchFollowingUserIds } from "../lib/follows";
 import { getProviderSearchUrl } from "../lib/providerLinks";
 import { fetchSavedTitleSuggestions } from "../lib/personalizedTitles";
@@ -398,7 +398,7 @@ type MediaDetailsSheetProps = {
   onAddWatching?: () => void;
   isWatching?: boolean;
   isWatchingBusy?: boolean;
-  watchingMessage?: string | null;
+  actionMessage?: string | null;
   watchedLabel?: string;
   watchedReaction?: RatedReaction | null;
   canSave?: boolean;
@@ -434,7 +434,7 @@ export function MediaDetailsSheet({
   onAddWatching,
   isWatching = false,
   isWatchingBusy = false,
-  watchingMessage = null,
+  actionMessage = null,
   watchedLabel,
   watchedReaction,
   canSave = false,
@@ -767,7 +767,7 @@ export function MediaDetailsSheet({
                   ) : null}
                 </div>
               ) : null}
-              {watchingMessage ? <p className="media-modal__watching-error" role="status">{watchingMessage}</p> : null}
+              {actionMessage ? <p className="media-modal__watching-error" role="status">{actionMessage}</p> : null}
             </section>
           ) : null}
 
@@ -1085,7 +1085,7 @@ function MediaDetailsModal({
   const isSaved = Boolean(item && savedItemKey === `${item.mediaType}-${item.id}`);
   const [isSaveBusy, setIsSaveBusy] = useState(false);
   const [isWatchingBusy, setIsWatchingBusy] = useState(false);
-  const [watchingMessage, setWatchingMessage] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [isReactionLoading, setIsReactionLoading] = useState(true);
   const [storedReactions, setStoredReactions] = useState<StoredReaction[]>([]);
   const [similarTitles, setSimilarTitles] = useState<DiscoveryItem[]>([]);
@@ -1107,7 +1107,7 @@ function MediaDetailsModal({
   useEffect(() => {
     setShareLabel("Compartir");
     setActiveReactionList(null);
-    setWatchingMessage(null);
+    setActionMessage(null);
   }, [item]);
 
   async function handleAddWatching() {
@@ -1121,13 +1121,13 @@ function MediaDetailsModal({
 
     try {
       setIsWatchingBusy(true);
-      setWatchingMessage(null);
+      setActionMessage(null);
       const { profile: nextProfile } = await changeCurrentWatching(profile.id, {
         add: { tmdbId: item.id, mediaType: "tv", title: details?.title ?? item.title, addedAt: new Date().toISOString() }
       });
       onProfileUpdated(nextProfile);
     } catch {
-      setWatchingMessage("No pudimos agregar esta serie a Viendo. Probá de nuevo.");
+      setActionMessage("No pudimos agregar esta serie a Viendo. Probá de nuevo.");
     } finally {
       setIsWatchingBusy(false);
     }
@@ -1306,6 +1306,7 @@ function MediaDetailsModal({
         score: details?.score ?? 0
       };
 
+      setActionMessage(null);
       if (watchedReaction) {
         await removeStoredRatedReaction(userId, normalizedItem);
         setWatchedReaction(null);
@@ -1354,14 +1355,7 @@ function MediaDetailsModal({
           }),
           tmdbId: reviewItem.id,
           mediaType: reviewItem.mediaType
-        });
-      } else {
-        await removeFeedEvent({
-          userId,
-          postType: "rating",
-          tmdbId: reviewItem.id,
-          mediaType: reviewItem.mediaType
-        });
+        }).catch(() => setActionMessage("Se guardó tu valoración, pero no se pudo confirmar la publicación de la reseña."));
       }
       setWatchedLabel(getRatedReactionLabel(input.reaction));
       setReviewItem(null);
@@ -1433,7 +1427,7 @@ function MediaDetailsModal({
             onAddWatching={profile?.id === userId && onProfileUpdated ? () => void handleAddWatching() : undefined}
             isWatching={Boolean(profile?.current_watching.some((entry) => entry.tmdbId === item.id))}
             isWatchingBusy={isWatchingBusy}
-            watchingMessage={watchingMessage}
+            actionMessage={actionMessage}
             watchedLabel={watchedLabel}
             watchedReaction={watchedReaction}
             canSave={Boolean(userId)}

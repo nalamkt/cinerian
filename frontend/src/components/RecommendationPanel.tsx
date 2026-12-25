@@ -8,7 +8,7 @@ import { DiscoverWatchOptions } from "./DiscoverWatchOptions";
 import { WatchReviewModal } from "./WatchReviewModal";
 import { LoadingState } from "./LoadingState";
 import { RatedReactionIcon } from "./RatedReactionIcon";
-import { createFeedPost, removeFeedEvent } from "../lib/feed";
+import { createFeedPost } from "../lib/feed";
 import { trackProductEvent } from "../lib/analytics";
 import {
   fetchStoredReactions,
@@ -1820,13 +1820,6 @@ export function RecommendationPanel({ userId, currentWatching, active, onOpenUse
           tmdbId: reviewItem.id,
           mediaType: reviewItem.mediaType
         }).catch(() => setSyncMessage("Se guardó tu valoración, pero no se publicó el comentario."));
-      } else {
-        await removeFeedEvent({
-          userId,
-          postType: "rating",
-          tmdbId: reviewItem.id,
-          mediaType: reviewItem.mediaType
-        }).catch(() => setSyncMessage("Se guardó tu valoración, pero no se pudo actualizar Actividad."));
       }
       setReviewItem(null);
       const next = moveTrailerCursor({

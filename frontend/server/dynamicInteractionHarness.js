@@ -381,6 +381,13 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
           const input = req.postDataJSON() || {},
             profile = () => ({ ...profiles[0], ...f.profile });
           f.writes.push({ tag, input, at: Date.now() });
+          if (opt.titleConversation && method === "DELETE" && key === "feed_posts") {
+            const index = f.titlePosts.findIndex((post) =>
+              post.user_id === me && q.get("user_id") === "eq." + me && q.get("id") === "eq." + post.id);
+            if (index < 0 || f.denyReviewRemoval) return json(null);
+            const [removed] = f.titlePosts.splice(index, 1);
+            return json({ id: removed.id });
+          }
           if (opt.titleConversation && method === "POST" && (key === "feed_posts" || key === "feed_post_comments")) {
             const record = { ...input, id: crypto.randomUUID(), created_at: new Date().toISOString() };
             if (key === "feed_posts") f.titlePosts.unshift(record);
