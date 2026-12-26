@@ -23,7 +23,7 @@ const imageBase = "https://image.tmdb.org/t/p/w500";
 const backdropBase = "https://image.tmdb.org/t/p/original";
 const backdropListingBase = "https://image.tmdb.org/t/p/w780";
 const profileBase = "https://image.tmdb.org/t/p/w300";
-const WATCH_REGION = "AR";
+export const WATCH_REGION = "AR";
 // Ordenar solo por promedio sin muestra devuelve muchos 10.0 con una o dos
 // opiniones. Este piso mantiene Descubrí en títulos con una nota representativa.
 const MIN_RECOMMENDATION_VOTE_COUNT = 50;
@@ -1481,7 +1481,7 @@ export type WatchOptions = {
 
 const PROVIDER_LOGO_BASE = "https://image.tmdb.org/t/p/w92";
 
-function mapProviders(list: unknown, title: string, fallback: string | null): WatchProvider[] {
+export function mapProviders(list: unknown, title: string, fallback: string | null): WatchProvider[] {
   if (!Array.isArray(list)) {
     return [];
   }
@@ -1881,7 +1881,7 @@ export async function getTitleDetails(tmdbId: number, mediaType: MediaType): Pro
   detailUrl.searchParams.set("language", "es-MX");
   detailUrl.searchParams.set(
     "append_to_response",
-    mediaType === "movie" ? "credits,release_dates,videos" : "credits,content_ratings,videos"
+    mediaType === "movie" ? "credits,release_dates,videos" : "credits,content_ratings,videos,watch/providers"
   );
   // TMDB filtra los videos por el `language` de arriba, y casi ningun trailer
   // esta catalogado en español: pidiendo solo es-MX la lista vuelve vacia para
@@ -1893,7 +1893,7 @@ export async function getTitleDetails(tmdbId: number, mediaType: MediaType): Pro
 
   const [detailResponse, providersResponse] = await Promise.all([
     fetch(detailUrl.toString()),
-    fetch(providersUrl.toString())
+    mediaType === "movie" ? fetch(providersUrl.toString()) : null
   ]);
 
   if (!detailResponse.ok) {
@@ -1921,10 +1921,10 @@ export async function getTitleDetails(tmdbId: number, mediaType: MediaType): Pro
     }
   }
   payload = await fillMissingOverviewFromEnglish(payload, tmdbId, mediaType);
-  const providersPayload = providersResponse.ok ? ((await providersResponse.json()) as Record<string, unknown>) : {};
+  const providersPayload = providersResponse?.ok ? await providersResponse.json() : payload["watch/providers"];
   const item = normalizeItem({ ...payload, media_type: mediaType });
-  const watchOptions = getWatchOptions(providersPayload, item.title);
-  if (providersResponse.ok) watchOptionsCache.set(`${mediaType}-${tmdbId}`, { at: Date.now(), promise: Promise.resolve(watchOptions) });
+  const watchOptions = getWatchOptions(providersPayload ?? {}, item.title);
+  if (providersPayload?.results) watchOptionsCache.set(`${mediaType}-${tmdbId}`, { at: Date.now(), promise: Promise.resolve(watchOptions) });
   let standardCast =
     (payload.credits as { cast?: Array<Record<string, unknown>> } | undefined)?.cast ?? [];
   if (mediaType === "movie" && !standardCast.length) {

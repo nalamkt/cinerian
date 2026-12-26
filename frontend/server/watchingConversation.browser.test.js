@@ -259,6 +259,37 @@ for (const engine of ["chromium", "webkit"]) {
     assert.match(await page.evaluate(() => window.copiedEpisode), /season=6&episode=6$/);
   });
 
+  test(`Plataformas por temporada en Viendo, ficha y episodios (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 375, 812, "watching", "ok", { progress: true });
+    const card = page.locator(".profile-watching-card").filter({ hasText: "Horizonte" });
+    await card.scrollIntoViewIfNeeded();
+    const available = card.getByRole("group", { name: "Dónde ver · T2" });
+    await show(available.getByText("Universal+ vía Amazon"));
+    assert.doesNotMatch(await available.innerText(), /Netflix|Prime Video/);
+    await page.locator(".watching-progress summary").first().click();
+    const progress = page.locator(".continue-watching article").filter({ hasText: "Horizonte" });
+    await progress.scrollIntoViewIfNeeded();
+    await show(progress.getByText("Universal+ vía Amazon"));
+    assert.doesNotMatch(await progress.innerText(), /Netflix/);
+    await button(card, "Horizonte").click();
+    const summary = page.getByRole("group", { name: "Dónde ver por temporada" });
+    await show(summary.getByRole("link", { name: "Netflix T1", exact: true }));
+    const channel = summary.getByRole("link", { name: "Universal+ vía Amazon T1–T2", exact: true });
+    assert.match(await channel.getAttribute("href"), /primevideo\.com/);
+    await summary.locator("summary").click();
+    await show(summary.getByText("Mercado Play · Con anuncios"));
+    const panel = page.locator(".media-modal__panel:visible").last();
+    await panel.locator(".media-modal__season-main").first().click();
+    await show(panel.locator(".media-modal__episodes").getByText("Netflix"));
+    await panel.locator(".media-modal__episode").first().click();
+    const episode = page.getByRole("dialog", { name: "Detalle del episodio" });
+    await show(episode.getByText("Netflix"));
+    assert.deepEqual(page.qa.providerRequests.filter(r => r.show === 41).map(r => r.seasons), [[2], [1]]);
+    assert.equal(await page.locator(".season-offers").evaluateAll(rows => rows.some(row => row.scrollWidth > row.clientWidth + 1)), false);
+  });
+
   test(`Ficha de episodio y regreso por capas desde un crédito (${engine})`, { skip: !playwright }, async (t) => {
     const browser = await playwright[engine].launch({ headless: true });
     t.after(() => browser.close());
@@ -350,7 +381,8 @@ for (const engine of ["chromium", "webkit"]) {
     assert.equal(page.paths.has("episode_watched"), false);
     assert.equal(page.paths.has("feed_posts"), false);
     assert.equal(await page.evaluate(() => performance.getEntriesByType("resource")
-      .some(({ name }) => /(?:ResumeSeries|TitleConversation)-/.test(name))), false);
+      .some(({ name }) => /(?:ResumeSeries|TitleConversation|SeasonProviderList)-/.test(name))), false);
+    assert.deepEqual(page.qa.providerRequests, []);
     await button(page, "Viendo").click();
     const suggestions = page.locator(".resume-series--suggestions");
     await show(suggestions.locator("summary").filter({ hasText: /· 2/ }));

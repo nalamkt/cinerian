@@ -5,6 +5,7 @@ import { getSeasonEpisodes, getSeriesTrackingSeasons, getTitleById } from "../li
 import { argentinaToday, dayNumber } from "../lib/watchingOrder";
 import type { EpisodeSummary } from "../types";
 import { useMediaDetails } from "./MediaDetailsModal";
+import { SeasonAvailability } from "./SeasonAvailability";
 import "./ResumeSeries.css";
 import "./ContinueWatching.css";
 
@@ -143,6 +144,7 @@ function Progress({ userId, excluded, loadingReactions }: ProgressProps) {
           <button type="button" className="media-modal__next-episode-action"
             disabled={saving !== null}
             aria-label={`Marcar ${code(next)} de ${title} como visto`} onClick={() => void mark(card)}>{saving === id ? "…" : "✓"}</button>
+          <SeasonAvailability showId={id} title={title} season={next.seasonNumber} />
         </article>;
       })}
     </div>

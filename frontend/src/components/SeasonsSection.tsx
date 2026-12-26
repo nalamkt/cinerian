@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { getSeasonEpisodes } from "../lib/tmdb";
+import { SeasonAvailability } from "./SeasonAvailability";
 import {
   getWatchedEpisodes,
   hydrateWatchedEpisodes,
@@ -229,6 +230,7 @@ export function SeasonsSection({ showId, showTitle, seasons, onOpenEpisode, user
               </div>
               {isExpanded ? (
                 <div className="media-modal__episodes">
+                  <SeasonAvailability showId={showId} title={showTitle} season={season.seasonNumber} />
                   {isLoading ? (
                     <p className="media-modal__episodes-loading">Cargando episodios…</p>
                   ) : episodes && episodes.length ? (

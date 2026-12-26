@@ -1,6 +1,7 @@
 import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { EpisodeDetailsModal } from "./EpisodeDetailsModal";
 import { SeasonsSection } from "./SeasonsSection";
+import { SeasonAvailability } from "./SeasonAvailability";
 import { SendRecommendationModal } from "./SendRecommendationModal";
 import { TalentDetailsModal } from "./TalentDetailsModal";
 import { TitleReactionListModal } from "./TitleReactionListModal";
@@ -672,10 +673,14 @@ export function MediaDetailsSheet({
                     <span>Reseñas cinerianas</span>
                   </div>
                 </div>
-                {isUpcoming || details.isTheatrical || details.providers.length ? (
+                {details.mediaType === "tv" && !isUpcoming && details.seasons.some(s => s.seasonNumber > 0) ? (
+                  <SeasonAvailability showId={details.id} title={details.title} seasons={details.seasons} />
+                ) : isUpcoming || details.isTheatrical || details.providers.length ? (
                   <div className="media-modal__providers">
                     {details.providers.length && !isUpcoming && !details.isTheatrical ? (
-                      <span className="media-modal__providers-label">Donde ver:</span>
+                      <span className="media-modal__providers-label">
+                        {details.mediaType === "tv" ? "Serie · sin detalle por temporada:" : "Donde ver:"}
+                      </span>
                     ) : null}
                     {isUpcoming ? <span className="media-modal__availability-badge">Próximamente</span> : null}
                     {details.isTheatrical ? <span className="media-modal__availability-badge">Solo en cines</span> : null}
@@ -906,6 +911,7 @@ export function MediaDetailsSheet({
 
           {details.mediaType === "tv" && details.seasons.length && onOpenEpisode ? (
             <SeasonsSection
+              key={details.id}
               showId={details.id}
               showTitle={details.title}
               seasons={details.seasons}

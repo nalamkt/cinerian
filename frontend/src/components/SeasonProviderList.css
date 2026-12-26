@@ -1,0 +1,58 @@
+.season-availability {
+  min-width: 0;
+  grid-column: 1 / -1;
+}
+
+.season-offers {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.season-offers__heading {
+  color: var(--text);
+  font-size: .86rem;
+  font-weight: 700;
+}
+
+.season-offers__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.season-offers__link {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  padding: 5px 10px;
+  min-height: 36px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 16px;
+  background: rgba(12, 15, 20, .7);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.season-offers__link img { width: 22px; height: 22px; border-radius: 5px; }
+.season-offers .season-offers__link span { color: inherit; font-size: .84rem; line-height: 1.25; }
+.season-offers__link strong { color: var(--accent); font-size: .81rem; }
+.season-offers small { color: var(--muted); font-size: .75rem; }
+.season-offers small a { color: inherit; }
+.season-offers button, .season-offers summary {
+  padding: 6px 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: .84rem;
+  cursor: pointer;
+  color: var(--accent);
+}
+.season-offers__link:is(:hover, :focus-visible) { border-color: var(--accent); }
+.media-modal__episodes .season-availability { padding: 8px 12px; }
+.season-offers.is-summary .season-offers__heading { font-size: 1rem; }
+.season-offers.is-summary small { color: rgba(255, 255, 255, .8); }

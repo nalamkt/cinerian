@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useMediaDetails } from "./MediaDetailsModal";
 import { LoadingState } from "./LoadingState";
 import { describeLength, describeType, TitleCard, type TitleCardQuickAction } from "./TitleCard";
+import { SeasonAvailability } from "./SeasonAvailability";
 import { WatchNowRow } from "./WatchNowRow";
 import { WatchlistDropdown } from "./WatchlistDropdown";
 import { WatchlistSheet } from "./WatchlistSheet";
@@ -64,6 +65,16 @@ import { argentinaToday, orderWatchingItems } from "../lib/watchingOrder";
 import { sharedWatchlistKeys } from "../lib/mutualWatchlist";
 const ResumeSeries = lazy(() => import("./ResumeSeries").then(({ ResumeSeries }) => ({ default: ResumeSeries })));
 const EMPTY_WATCHING: CurrentWatchingEntry[] = [];
+
+function WatchingPlatforms({ item, airing, entry }: {
+  item: DiscoveryItem | null;
+  airing: SeriesAiringInfo | null;
+  entry: CurrentWatchingEntry;
+}) {
+  const season = airing?.nextEpisodeSeasonNumber ?? airing?.lastEpisodeSeasonNumber;
+  if (season == null) return item ? <WatchNowRow item={item} label="Serie · sin detalle por temporada" /> : null;
+  return <SeasonAvailability showId={entry.tmdbId} title={item?.title ?? entry.title ?? ""} season={season} />;
+}
 const ProfileComments = lazy(() => import("./ProfileComments"));
 const ContinueWatching = lazy(() => import("./ContinueWatching"));
 
@@ -1638,7 +1649,7 @@ export function ProfileTabs({
                       </span>
                     </div>
 
-                    {item ? <WatchNowRow item={item} /> : null}
+                    {isActive && <WatchingPlatforms item={item} airing={airing} entry={entry} />}
                   </div>
                 </article>
               ))}

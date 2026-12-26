@@ -6,6 +6,7 @@ import { countReleasedUnwatched, findSeasonToResume } from "../lib/resumeSeries"
 import { getSeasonEpisodes, getSeriesTrackingSeasons, getTitleById } from "../lib/tmdb";
 import { argentinaToday } from "../lib/watchingOrder";
 import type { DiscoveryItem } from "../types";
+import { SeasonAvailability } from "./SeasonAvailability";
 import "./ResumeSeries.css";
 
 type Suggestion = { item: DiscoveryItem; season: number; date: string; pending: number };
@@ -105,6 +106,7 @@ export function ResumeSeries({ userId, reactions, watchingEntries, isBusy, onAdd
             <div>
               <strong>{item.title}</strong>
               <p>Temporada {season} · {pending === 1 ? "1 episodio pendiente" : `${pending} episodios pendientes`}</p>
+              <SeasonAvailability showId={item.id} title={item.title} season={season} />
             </div>
             <div className="resume-series__actions">
               <button type="button" className="profile-follow-button" disabled={isBusy} onClick={() => void onAdd(item)}>Agregar a Viendo</button>

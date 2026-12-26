@@ -4,6 +4,7 @@ import type { DiscoveryItem } from "../types";
 
 type WatchNowRowProps = {
   item: DiscoveryItem;
+  label?: string;
   /**
    * provider_id de las plataformas del usuario. Cuando viene, la fila pasa al
    * modo compacto de la Watchlist: una entrada por marca, las del usuario
@@ -67,7 +68,7 @@ function groupByBrand(providers: WatchProvider[], preferred: Set<number>) {
  * en una tarjeta chica, si ya mostramos donde verla incluida, sumar "Alquilar"
  * es ruido.
  */
-export function WatchNowRow({ item, preferredProviderIds, limit = COMPACT_LIMIT }: WatchNowRowProps) {
+export function WatchNowRow({ item, preferredProviderIds, limit = COMPACT_LIMIT, label = "Ver en" }: WatchNowRowProps) {
   const [options, setOptions] = useState<WatchOptions | null>(null);
 
   useEffect(() => {
@@ -103,7 +104,7 @@ export function WatchNowRow({ item, preferredProviderIds, limit = COMPACT_LIMIT 
 
   return (
     <div className="watch-now">
-      <p className="watch-now__label">Ver en</p>
+      <p className="watch-now__label">{label}</p>
 
       {visible.map(({ provider, isMine }) => (
         <a

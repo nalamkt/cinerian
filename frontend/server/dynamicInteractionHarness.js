@@ -198,6 +198,7 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
     mode,
     writes: [],
     calls: [],
+    providerRequests: [],
     rx: new Map(),
     removed: new Set(),
     replyRows: [],
@@ -648,6 +649,23 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
         );
       }
       if (u.hostname === "api.themoviedb.org") {
+        const seasonRequest = s.match(/\/tv\/(\d+)\/season\/(\d+)\/watch\/providers$/);
+        const batch = (q.get("append_to_response") ?? "").split(",")
+          .filter(path => /^season\/\d+\/watch\/providers$/.test(path));
+        if (seasonRequest || batch.length) {
+          const show = Number(s.split("/")[3]);
+          const seasons = seasonRequest ? [Number(seasonRequest[2])] : batch.map(key => Number(key.split("/")[1]));
+          f.providerRequests.push({ show, seasons });
+          const offers = n => ({ results: {
+            AR: { flatrate: [
+              ...(n === 1 ? [providers[0]] : []),
+              { provider_id: 321, provider_name: "Universal+ Amazon Channel", logo_path: "/channel.jpg" }
+            ], ads: [{ provider_id: 455, provider_name: "Mercado Play" }] },
+            US: { flatrate: [providers[1]] }
+          } });
+          if (seasonRequest) return json(offers(seasons[0]));
+          return json(Object.fromEntries(batch.map((key, i) => [key, offers(seasons[i])])));
+        }
         if (opt.christmas && q.get("with_keywords") === "207317")
           return json({ total_pages: 1, results: [data(88, s.endsWith("/tv") ? "tv" : "movie")] });
         if (opt.partialProgress && s.includes("/tv/42/season/")) f.unwantedSeason = true;

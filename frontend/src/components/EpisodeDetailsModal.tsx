@@ -9,6 +9,7 @@ import {
 } from "../lib/episodeWatched";
 import type { EpisodeReference, MediaDetails } from "../types";
 import { ModalBackdrop } from "./ModalBackdrop";
+import { SeasonAvailability } from "./SeasonAvailability";
 
 type EpisodeDetailsModalProps = {
   reference: EpisodeReference | null;
@@ -195,6 +196,7 @@ export function EpisodeDetailsModal({ reference, series, userId, onClose }: Epis
                   </button>
                 </div>
                 {shareStatus ? <span role="status">{shareStatus}</span> : null}
+                <SeasonAvailability showId={reference.showId} title={reference.showTitle} season={reference.seasonNumber} />
 
                 {loading ? <p role="status">Buscando detalles…</p> : null}
                 {details ? <>
