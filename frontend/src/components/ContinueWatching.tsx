@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { hydrateWatchedEpisodes, readEpisodeProgress, setEpisodeWatched, subscribeToConfirmedEpisodeProgress } from "../lib/episodeWatched";
 import type { MarkedEpisode } from "../lib/resumeSeries";
+import { seasonAvailabilityStatus } from "../lib/seasonProviders";
 import { getSeasonEpisodes, getSeriesTrackingSeasons, getTitleById } from "../lib/tmdb";
 import { argentinaToday, dayNumber } from "../lib/watchingOrder";
 import type { EpisodeSummary } from "../types";
@@ -63,6 +64,7 @@ function Progress({ userId, excluded, loadingReactions }: ProgressProps) {
   const [revision, reload] = useState(0);
   const [cards, setCards] = useState<Card[]>([]);
   const [failure, setFailure] = useState("");
+  const [hasUnlisted, setHasUnlisted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -73,6 +75,7 @@ function Progress({ userId, excluded, loadingReactions }: ProgressProps) {
     const controller = new AbortController();
     const { signal } = controller;
     setFailure("");
+    setHasUnlisted(false);
     setLoading(true);
     async function load() {
       const progress = await readEpisodeProgress(userId, null, signal);
@@ -88,9 +91,13 @@ function Progress({ userId, excluded, loadingReactions }: ProgressProps) {
             const resolve = () => resolveCard(id, marks, today, signal, seasons.current);
             const card = await resolve().catch(() => signal.aborted ? null : resolve());
             if (signal.aborted) return;
+            const status = card && await seasonAvailabilityStatus(id, card.title, card.next.seasonNumber, today);
+            if (signal.aborted) return;
+            if (status === "unknown") setFailure("No pudimos verificar algunas plataformas.");
+            if (status === "unlisted") setHasUnlisted(true);
             setCards(old => {
               const updated = old.filter(c => c.id !== id);
-              if (card) updated.push(card);
+              if (card && status === "available") updated.push(card);
               return updated.sort((a, b) => a.title.localeCompare(b.title, "es"));
             });
           } catch {
@@ -126,7 +133,9 @@ function Progress({ userId, excluded, loadingReactions }: ProgressProps) {
   }
 
   return <section className="continue-watching" aria-label="Seguir viendo">
-    {!cards.length && !failure && <p role="status">{loading || loadingReactions ? "Buscando episodios…" : "No tenés episodios pendientes."}</p>}
+    {!cards.length && !failure && <p role="status">{loading || loadingReactions ? "Buscando episodios…"
+      : hasUnlisted ? "No encontramos dónde ver tus próximos episodios en Argentina. Tu progreso sigue guardado."
+      : "No tenés episodios pendientes."}</p>}
     {error && <p role="alert">{error}</p>}
     <div aria-live="polite">
       {cards.filter(card => !excluded.has(card.id)).map(card => {

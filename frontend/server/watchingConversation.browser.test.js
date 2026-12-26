@@ -57,6 +57,40 @@ for (const engine of ["chromium", "webkit"]) {
     await show(page.locator(".media-modal__review-card:focus"));
   });
 
+  test(`Viendo oculta pendientes sin plataforma local sin borrar el progreso ni la serie (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 375, 812, "watching", "ok", {
+      progress: true, resumeSeries: true, unlistedSeasons: ["41:2", "15:2"]
+    });
+    await page.locator(".watching-progress > summary").click();
+    const progress = page.locator(".continue-watching");
+    await show(progress.getByText(/Tu progreso sigue guardado/));
+    assert.equal(await progress.locator("article").count(), 0);
+    await show(button(page.locator(".profile-watching-card").filter({ hasText: "Horizonte" }), "Horizonte"));
+    const suggestions = page.locator(".resume-series--suggestions");
+    await suggestions.locator("summary").click();
+    await show(suggestions.getByText("Otro día"));
+    assert.equal(await suggestions.locator("li").count(), 1);
+    assert.ok(page.qa.providerRequests.some(r => r.show === 15 && r.seasons.includes(2)));
+    assert.equal(page.qa.writes.some(w => /episode_watched|profiles/.test(w.tag)), false);
+  });
+
+  test(`Viendo permite reintentar una consulta de plataformas fallida (${engine})`, { skip: !playwright }, async (t) => {
+    const browser = await playwright[engine].launch({ headless: true });
+    t.after(() => browser.close());
+    const page = await visit(browser, 375, 812, "watching", "ok", { progress: true });
+    page.qa.fail["providers:41"] = 403;
+    await page.reload();
+    await page.locator(".watching-progress > summary").click();
+    const progress = page.locator(".continue-watching");
+    await show(progress.getByText(/No pudimos verificar algunas plataformas/));
+    assert.equal(await progress.locator("article").count(), 0);
+    delete page.qa.fail["providers:41"];
+    await button(progress, "Reintentar").click();
+    await show(progress.getByRole("button", { name: /Marcar T2E07/ }));
+  });
+
   test(`Viendo: descartes, metadatos parciales y pérdida de conexión tras guardar (${engine})`, { skip: !playwright }, async (t) => {
     const browser = await playwright[engine].launch({ headless: true });
     t.after(() => browser.close());

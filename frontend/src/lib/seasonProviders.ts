@@ -111,3 +111,10 @@ export async function loadAvailability(show: number, title: string, numbers: num
   while (cache.size > 300) cache.delete(cache.keys().next().value!);
   return Promise.all(rows);
 }
+
+// A listing for the whole show is not evidence for the next season.
+export async function seasonAvailabilityStatus(show: number, title: string, season: number, today: string) {
+  const [row] = await loadAvailability(show, title, [season], today);
+  if (row.offers.length) return "available";
+  return row.failed ? "unknown" : "unlisted";
+}

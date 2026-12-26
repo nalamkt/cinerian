@@ -3,6 +3,7 @@ import type { CurrentWatchingEntry } from "../lib/auth";
 import { readEpisodeProgress, subscribeToConfirmedEpisodeProgress } from "../lib/episodeWatched";
 import { isRatedReaction, type StoredReaction } from "../lib/reactions";
 import { countReleasedUnwatched, findSeasonToResume } from "../lib/resumeSeries";
+import { seasonAvailabilityStatus } from "../lib/seasonProviders";
 import { getSeasonEpisodes, getSeriesTrackingSeasons, getTitleById } from "../lib/tmdb";
 import { argentinaToday } from "../lib/watchingOrder";
 import type { DiscoveryItem } from "../types";
@@ -66,7 +67,11 @@ export function ResumeSeries({ userId, reactions, watchingEntries, isBusy, onAdd
               const episodes = await getSeasonEpisodes(tmdbId, season.seasonNumber);
               const pending = countReleasedUnwatched(season.seasonNumber, episodes, watched, today);
               const item = pending && !signal.aborted ? await getTitleById(tmdbId, "tv") : null;
-              if (item) suggestion = { item, season: season.seasonNumber, date: season.airDate, pending };
+              if (item && !signal.aborted) {
+                const status = await seasonAvailabilityStatus(tmdbId, item.title, season.seasonNumber, today);
+                if (status === "available") suggestion = { item, season: season.seasonNumber, date: season.airDate, pending };
+                if (status === "unknown" && !signal.aborted) setFailed(true);
+              }
             }
           } catch {
             if (!signal.aborted) setFailed(true);

@@ -656,6 +656,10 @@ export async function visit(b, w, h, view, mode = "ok", opt = {}, shared) {
           const show = Number(s.split("/")[3]);
           const seasons = seasonRequest ? [Number(seasonRequest[2])] : batch.map(key => Number(key.split("/")[1]));
           f.providerRequests.push({ show, seasons });
+          if (seasonRequest && opt.unlistedSeasons?.includes(show + ":" + seasons[0])) {
+            return json({ results: { US: { flatrate: providers } } });
+          }
+          if (seasonRequest && f.fail["providers:" + show]) return json({}, f.fail["providers:" + show]);
           const offers = n => ({ results: {
             AR: { flatrate: [
               ...(n === 1 ? [providers[0]] : []),
