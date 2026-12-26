@@ -273,8 +273,26 @@ for (const engine of ["chromium", "webkit"]) {
     await progress.scrollIntoViewIfNeeded();
     await show(progress.getByText("Universal+ vía Amazon"));
     assert.doesNotMatch(await progress.innerText(), /Netflix/);
+    page.qa.rx.set("tv:41", {
+      user_id: "00000000-0000-4000-8000-000000000002", tmdb_id: 41, media_type: "tv",
+      reaction: "liked", created_at: "2026-01-01T12:00:00Z"
+    });
     await button(card, "Horizonte").click();
+    const hero = page.locator(".media-modal__hero:visible").last();
+    const shortcut = hero.getByRole("button", { name: /Dónde ver por temporada: Netflix, Universal\+ vía Amazon, Mercado Play/ });
+    await show(shortcut);
+    assert.doesNotMatch(await hero.innerText(), /T1|T2|JustWatch|Otras opciones|Sin datos/);
+    assert.equal(await shortcut.locator("img").count(), 2);
+    await show(page.getByText("Reacciones cinerianas", { exact: true }));
+    await show(page.getByRole("region", { name: "Conversación" }));
+    await shortcut.click();
     const summary = page.getByRole("group", { name: "Dónde ver por temporada" });
+    assert.ok(await summary.evaluate(el => {
+      const section = el.parentElement;
+      return document.activeElement === el && section.previousElementSibling.matches(".media-modal__section--social") &&
+        section.nextElementSibling.matches(".title-conversation") &&
+        el.getBoundingClientRect().top >= el.closest(".media-modal").querySelector(".media-modal__back").getBoundingClientRect().bottom;
+    }));
     await show(summary.getByRole("link", { name: "Netflix T1", exact: true }));
     const channel = summary.getByRole("link", { name: "Universal+ vía Amazon T1–T2", exact: true });
     assert.match(await channel.getAttribute("href"), /primevideo\.com/);

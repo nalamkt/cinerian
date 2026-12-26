@@ -9008,6 +9008,12 @@ dialog.modal-backdrop::backdrop {
   color: var(--accent);
 }
 
+.media-modal__provider-summary {
+  grid-column: 1 / -1;
+  min-width: 0;
+  min-height: 44px;
+}
+
 .media-modal__providers {
   display: flex;
   gap: 10px;

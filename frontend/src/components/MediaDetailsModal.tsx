@@ -450,6 +450,7 @@ export function MediaDetailsSheet({
   userId
 }: MediaDetailsSheetProps) {
   const [reviewCount, setReviewCount] = useState<number | null>(null);
+  const [providerSummary, setProviderSummary] = useState<HTMLDivElement | null>(null);
   // En series, el reparto se consulta por temporada para no cargar el historial completo.
   const crewList = useMemo(() => {
     if (!details) {
@@ -493,6 +494,7 @@ export function MediaDetailsSheet({
     ].filter((itemData) => Boolean(itemData.value));
   }, [details]);
   const isUpcoming = Boolean(details?.releaseDate && new Date(`${details.releaseDate}T12:00:00`).getTime() > Date.now());
+  const hasSeasonOffers = details?.mediaType === "tv" && !isUpcoming && details.seasons.some(s => s.seasonNumber > 0);
   const hasSocialReactionData = Boolean(
     socialSummary &&
       (socialSummary.friends.length || socialSummary.likedCount || socialSummary.superlikedCount)
@@ -673,8 +675,8 @@ export function MediaDetailsSheet({
                     <span>Reseñas cinerianas</span>
                   </div>
                 </div>
-                {details.mediaType === "tv" && !isUpcoming && details.seasons.some(s => s.seasonNumber > 0) ? (
-                  <SeasonAvailability showId={details.id} title={details.title} seasons={details.seasons} />
+                {hasSeasonOffers ? (
+                  <div className="media-modal__provider-summary" ref={setProviderSummary} />
                 ) : isUpcoming || details.isTheatrical || details.providers.length ? (
                   <div className="media-modal__providers">
                     {details.providers.length && !isUpcoming && !details.isTheatrical ? (
@@ -855,6 +857,10 @@ export function MediaDetailsSheet({
               </div>
             </section>
           ) : null}
+
+          {hasSeasonOffers && (
+            <SeasonAvailability showId={details.id} title={details.title} seasons={details.seasons} summaryTarget={providerSummary} />
+          )}
 
           {item ? (
             <Suspense fallback={null}>

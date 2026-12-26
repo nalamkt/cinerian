@@ -4,7 +4,8 @@ import type { SeasonSummary } from "../types";
 const ProviderList = lazy(() => import("./SeasonProviderList"));
 
 export type SeasonAvailabilityProps = { showId: number; title: string } & (
-  { seasons: SeasonSummary[]; season?: never } | { season: number; seasons?: never }
+  { seasons: SeasonSummary[]; season?: never; summaryTarget: HTMLElement | null } |
+  { season: number; seasons?: never; summaryTarget?: never }
 );
 
 export function SeasonAvailability(props: SeasonAvailabilityProps) {

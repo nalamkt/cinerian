@@ -54,5 +54,51 @@
 }
 .season-offers__link:is(:hover, :focus-visible) { border-color: var(--accent); }
 .media-modal__episodes .season-availability { padding: 8px 12px; }
-.season-offers.is-summary .season-offers__heading { font-size: 1rem; }
-.season-offers.is-summary small { color: rgba(255, 255, 255, .8); }
+.season-offers--breakdown {
+  scroll-margin-top: calc(72px + env(safe-area-inset-top, 0px));
+}
+.season-offers--breakdown :is(details, .season-offers__links) { width: 100%; }
+.season-offers--breakdown .season-offers__link {
+  flex: 1 1 300px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, .035);
+  border-radius: 14px;
+}
+.season-offers--breakdown .season-offers__link strong { margin-left: auto; text-align: right; }
+.season-offers--breakdown summary { padding-block: 12px; }
+.season-offers--breakdown small a { color: var(--accent); }
+
+.season-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: clamp(6px, 2vw, 12px);
+  padding: 7px 10px 7px 14px;
+  min-height: 44px;
+  max-width: 100%;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, .16);
+  background: rgba(12, 15, 20, .72);
+  font: inherit;
+  font-size: .86rem;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.season-summary:is(:hover, :focus-visible) { border-color: var(--accent); }
+.season-summary svg { color: var(--accent); flex: none; }
+.season-summary__logos { display: flex; gap: 4px; min-width: 0; }
+.season-summary__logos > * {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  min-width: 0;
+  aspect-ratio: 1;
+  border-radius: 7px;
+  object-fit: contain;
+  background: #15181e;
+  font-size: .7rem;
+  text-transform: uppercase;
+}

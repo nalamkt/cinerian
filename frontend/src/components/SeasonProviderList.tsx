@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { argentinaToday } from "../lib/watchingOrder";
 import { BATCH_SIZE, groupOffers, loadAvailability, seasonRanges, type Availability } from "../lib/seasonProviders";
 import type { SeasonAvailabilityProps } from "./SeasonAvailability";
 import "./SeasonProviderList.css";
 
-export default function SeasonProviderList({ showId, title, season, seasons }: SeasonAvailabilityProps) {
+export default function SeasonProviderList({ showId, title, season, seasons, summaryTarget }: SeasonAvailabilityProps) {
+  const breakdown = useRef<HTMLDivElement>(null);
   const [limit, setLimit] = useState(BATCH_SIZE);
   const [rows, setRows] = useState<Availability[]>([]);
   const [retry, setRetry] = useState(0);
@@ -43,10 +45,33 @@ export default function SeasonProviderList({ showId, title, season, seasons }: S
   );
   const subscriptions = groups.filter(g => g.mode === "flatrate");
   const secondary = subscriptions.length ? groups.filter(g => g.mode !== "flatrate") : [];
+  const platforms = summaryTarget ? [...new Map(groups.map(g => [g.name, g])).values()] : [];
+
+  function showBreakdown() {
+    breakdown.current?.focus({ preventScroll: true });
+    breakdown.current?.scrollIntoView({ block: "start" });
+  }
 
   return (
-    <div role="group" aria-label={heading} className={seasons ? "season-offers is-summary" : "season-offers"}>
-      <div className="season-offers__heading">{heading}</div>
+    <div ref={breakdown} role="group" aria-label={heading} tabIndex={seasons ? -1 : undefined}
+      className={seasons ? "season-offers media-modal__section season-offers--breakdown" : "season-offers"}>
+      {summaryTarget && platforms.length > 0 && createPortal(
+        <button type="button" className="season-summary" onClick={showBreakdown}
+          aria-label={heading + ": " + platforms.map(p => p.name).join(", ")}>
+          Dónde ver
+          <span className="season-summary__logos" aria-hidden="true">
+            {platforms.slice(0, 5).map(p => p.logoUrl
+              ? <img key={p.name} src={p.logoUrl} alt="" title={p.name} />
+              : <span key={p.name} title={p.name}>{p.name[0]}{p.name.endsWith("+") ? "+" : p.name[1]}</span>
+            )}
+            {platforms.length > 5 && <span>+{platforms.length - 5}</span>}
+          </span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="m5 9 7 7 7-7" />
+          </svg>
+        </button>, summaryTarget
+      )}
+      {seasons ? <h3 className="section-eyebrow">{heading}</h3> : <div className="season-offers__heading">{heading}</div>}
       <div className="season-offers__links">{(subscriptions.length ? subscriptions : groups).map(link)}</div>
       {secondary.length > 0 && <details>
         <summary>Otras opciones</summary>
